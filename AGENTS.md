@@ -58,6 +58,10 @@ Record unexpected and known failures, compiler warnings, memory usage, and
 ROM size where relevant. Only report tests as passing after executing them
 successfully. Leave manual emulator testing to the project director.
 
+When testing against Roxanne, give at least one suitable party member a
+reliable multi-hit move to finish Nosepass through Sturdy. Reserve it for
+battle cleanup unless the controlled test calls for that move.
+
 ## Assignment completion reports
 
 - For every assignment, save a comprehensive, self-contained UTF-8 plain-text
