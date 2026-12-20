@@ -1642,7 +1642,7 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_DISGUISE] =
     {
         .name = _("Disguise"),
-        .description = COMPOUND_STRING("Shroud protects once."),
+        .description = COMPOUND_STRING("Blocks one damaging hit."),
         .aiRating = 8,
         .breakable = TRUE,
         .cantBeCopied = TRUE,

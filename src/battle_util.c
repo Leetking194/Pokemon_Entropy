@@ -4346,6 +4346,13 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         }
         break;
     case ABILITYEFFECT_FORM_CHANGE_ON_HIT:
+        if (gSpecialStatuses[battler].disguiseBroke)
+        {
+            gSpecialStatuses[battler].disguiseBroke = FALSE;
+            BattleScriptCall(PrepareDisguiseBreak(battler, FORM_CHANGE_BATTLE_HIT_BY_MOVE_CATEGORY));
+            effect++;
+            break;
+        }
         speciesForm = gBattleMons[battler].species;
 
         if (gBattleStruct->unableToUseMove
@@ -4379,11 +4386,6 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 BattleScriptCall(BattleScript_BattlerFormChange); // Fallback
                 break;
             }
-            break;
-        case ABILITY_DISGUISE:
-            if (GetConfig(B_DISGUISE_HP_LOSS) >= GEN_8 && ability == ABILITY_DISGUISE)
-                SetPassiveDamageAmount(battler, GetNonDynamaxMaxHP(battler) / 8);
-            BattleScriptCall(BattleScript_BattlerFormChangeDisguise);
             break;
         case ABILITY_ICE_FACE:
             BattleScriptCall(BattleScript_IceFaceNullsDamage);
@@ -4845,21 +4847,22 @@ bool32 IsNeutralizingGasOnField(void)
     return FALSE;
 }
 
+bool32 HasMoldBreakerEffect(enum BattlerId battler, enum Ability ability, enum Move move)
+{
+    return !gBattleMons[battler].volatiles.gastroAcid
+        && (ability == ABILITY_MOLD_BREAKER
+         || ability == ABILITY_TERAVOLT
+         || ability == ABILITY_TURBOBLAZE
+         || (ability == ABILITY_MYCELIUM_MIGHT && IsBattleMoveStatus(move)));
+}
+
 bool32 IsMoldBreakerTypeAbility(enum BattlerId battler, enum Ability ability, enum Move move)
 {
-    if (gBattleMons[battler].volatiles.gastroAcid)
+    if (!HasMoldBreakerEffect(battler, ability, move))
         return FALSE;
 
-    if (ability == ABILITY_MOLD_BREAKER
-     || ability == ABILITY_TERAVOLT
-     || ability == ABILITY_TURBOBLAZE
-     || (ability == ABILITY_MYCELIUM_MIGHT && IsBattleMoveStatus(move)))
-    {
-        RecordAbilityBattle(battler, ability);
-        return TRUE;
-    }
-
-    return FALSE;
+    RecordAbilityBattle(battler, ability);
+    return TRUE;
 }
 
 static inline bool32 CanBreakThroughAbility(enum BattlerId battlerAtk, enum BattlerId battlerDef, bool32 hasAbilityShield, bool32 ignoreMoldBreaker)
@@ -10336,6 +10339,7 @@ void ClearDamageCalcResults(void)
         gBattleStruct->passiveHpUpdate[battler] = 0;
         gSpecialStatuses[battler].criticalHit = FALSE;
         gSpecialStatuses[battler].damagedByAttack = FALSE;
+        gSpecialStatuses[battler].disguiseBroke = FALSE;
         gBattleStruct->battlerState[battler].substituteBlocked = FALSE;
         gSpecialStatuses[battler].resultMessagePrinted = FALSE;
         gSpecialStatuses[battler].critMessagePrinted = FALSE;
@@ -11251,6 +11255,35 @@ bool32 IsAllowedToUseBag(void)
     default:
         return TRUE; // Undefined Behavior
     }
+}
+
+// Switch simulations can refer to a different slot than the active battler.
+bool32 HasIntactDisguise(enum BattlerId battler, enum Ability ability, enum PartySlot slot)
+{
+    return ability == ABILITY_DISGUISE
+        && slot < PARTY_SIZE
+        && !gBattleMons[battler].volatiles.transformed
+        && gBattleMons[battler].species != SPECIES_MIMIKYU_BUSTED
+        && gBattleMons[battler].species != SPECIES_MIMIKYU_BUSTED_TOTEM
+        && !gBattleStruct->partyState[GetBattlerTrainer(battler)][slot].disguiseSpent;
+}
+
+u32 GetDisguiseCost(u32 maxHP)
+{
+    return GetConfig(B_DISGUISE_HP_LOSS) >= GEN_8 ? max(1, maxHP / 8) : 0;
+}
+
+// Only called for a confirmed interception. The native form refresh also
+// restores typing, which must never happen to other Disguise holders.
+const u8 *PrepareDisguiseBreak(enum BattlerId battler, enum FormChanges method)
+{
+    bool32 native = IsMimikyuDisguised(battler)
+                 && TryBattleFormChange(battler, method, ABILITY_DISGUISE);
+
+    gBattleScripting.battler = gBattlerAbility = battler;
+    gBattleScripting.abilityPopupOverwrite = ABILITY_DISGUISE;
+    gBattleStruct->passiveHpUpdate[battler] = GetDisguiseCost(GetNonDynamaxMaxHP(battler));
+    return native ? BattleScript_BattlerFormChangeDisguise : BattleScript_DisguiseBreak;
 }
 
 bool32 IsMimikyuDisguised(enum BattlerId battler)

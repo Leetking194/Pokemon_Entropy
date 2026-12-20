@@ -38,7 +38,7 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler);
 static u32 GetSwitchinSingleUseItemHealing(enum BattlerId battler, enum BattlerId opposingBattler, s32 currentHP);
 static bool32 AI_CanSwitchinAbilityTrapOpponent(enum Ability ability, enum BattlerId opposingBattler);
 static enum Ability GetPartyMonAbilityForSwitchCalc(enum BattlerId battler, enum PartySlot monIndex, struct Pokemon *mon);
-static u32 GetSwitchinHitsToKO(s32 damageTaken, enum BattlerId battler, const struct IncomingHealInfo *healInfo, u32 originalHp);
+static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *context, enum Move move, const struct IncomingHealInfo *healInfo, u32 originalHp);
 static void GetIncomingHealInfo(enum BattlerId battler, struct IncomingHealInfo *healInfo);
 static u32 GetWishHealAmountForBattler(enum BattlerId battler);
 static void SetBattlerStatusForSwitchin(enum BattlerId battler);
@@ -1892,8 +1892,9 @@ static u32 GetSwitchinStatusDamage(enum BattlerId battler)
 }
 
 // Gets number of hits to KO factoring in hazards, healing held items, status, weather, and incoming heals
-static u32 GetSwitchinHitsToKO(s32 damageTaken, enum BattlerId battler, const struct IncomingHealInfo *healInfo, u32 originalHp)
+static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *context, enum Move move, const struct IncomingHealInfo *healInfo, u32 originalHp)
 {
+    enum BattlerId battler = context->battler;
     u32 hazardDamage = GetSwitchinHazardsDamage(battler);
     u32 hazardCheckHp = healInfo->healBeforeHazards ? gBattleMons[battler].maxHP : gBattleMons[battler].hp;
     u32 startingHP;
@@ -1923,9 +1924,15 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, enum BattlerId battler, const st
     u8 weatherDuration = gBattleStruct->weatherDuration;
     enum BattlerId opposingBattler = GetOppositeBattler(battler);
     enum Ability opposingAbility = gAiLogicData->abilities[opposingBattler], ability = gAiLogicData->abilities[battler];
-    bool32 usedSingleUseHealingItem = FALSE, opponentCanBreakMold = IsMoldBreakerTypeAbility(opposingBattler, opposingAbility, MOVE_NONE);
+    bool32 usedSingleUseHealingItem = FALSE, opponentCanBreakMold = HasMoldBreakerEffect(opposingBattler, opposingAbility, MOVE_NONE);
     s32 currentHP = startingHP, singleUseItemHeal = 0;
     bool32 applyWishNow = healInfo->healEndOfTurn && healInfo->wishCounter == 1;
+
+    // The simulation has restored the outgoing party index by this point.
+    bool32 disguise = damageTaken > 0 && AI_DisguiseBlocksMove(context->opposingBattler, battler, context->partyMonIndex, move);
+
+    if (disguise && startingHP <= GetDisguiseCost(maxHP))
+        return 1;
 
     // No damage being dealt
     if ((damageTaken + statusDamage + recurringDamage <= recurringHealing) || damageTaken + statusDamage + recurringDamage == 0)
@@ -1943,10 +1950,14 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, enum BattlerId battler, const st
             weatherImpact = 0;
 
         // Take attack damage for the turn
-        currentHP = currentHP - damageTaken;
+        bool32 absorbed = disguise && hitsToKO == 0;
+        bool32 atFullHP = currentHP == maxHP;
+        currentHP -= absorbed ? (s32)GetDisguiseCost(maxHP) : damageTaken;
 
         // One shot prevention effects
-        if (damageTaken >= maxHP && startingHP == maxHP && (heldItemEffect == HOLD_EFFECT_FOCUS_SASH || (!opponentCanBreakMold && GetConfig(B_STURDY) >= GEN_5 && ability == ABILITY_STURDY)) && hitsToKO < 1)
+        if (!absorbed && damageTaken >= maxHP && atFullHP
+         && hitsToKO == (disguise ? 1 : 0)
+         && (heldItemEffect == HOLD_EFFECT_FOCUS_SASH || (!opponentCanBreakMold && GetConfig(B_STURDY) >= GEN_5 && ability == ABILITY_STURDY)))
             currentHP = 1;
 
         // If mon is still alive, apply weather impact first, as it might KO the mon before it can heal with its item (order is weather -> item -> status)
@@ -1991,10 +2002,6 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, enum BattlerId battler, const st
 
         hitsToKO++;
     }
-
-    // Disguise will always add an extra hit to KO
-    if (!opponentCanBreakMold && IsMimikyuDisguised(battler))
-        hitsToKO++;
 
     return hitsToKO;
 }
@@ -2281,8 +2288,10 @@ static enum PartySlot GetBestMonIntegrated(struct SwitchAiContext *switchContext
             continue;
 
         // Get max number of hits for player to KO AI mon and type matchup for defensive switching
-        hitsToKOAI = GetSwitchinHitsToKO(GetMaxDamagePlayerCouldDealToSwitchin(switchContext->battler, switchContext->opposingBattler, &bestPlayerMove), switchContext->battler, healInfo, originalHp);
-        hitsToKOAIPriority = GetSwitchinHitsToKO(GetMaxPriorityDamagePlayerCouldDealToSwitchin(switchContext->battler, switchContext->opposingBattler, &bestPlayerPriorityMove), switchContext->battler, healInfo, originalHp);
+        s32 bestDamage = GetMaxDamagePlayerCouldDealToSwitchin(switchContext->battler, switchContext->opposingBattler, &bestPlayerMove);
+        s32 priorityDamage = GetMaxPriorityDamagePlayerCouldDealToSwitchin(switchContext->battler, switchContext->opposingBattler, &bestPlayerPriorityMove);
+        hitsToKOAI = GetSwitchinHitsToKO(bestDamage, switchContext, bestPlayerMove, healInfo, originalHp);
+        hitsToKOAIPriority = GetSwitchinHitsToKO(priorityDamage, switchContext, bestPlayerPriorityMove, healInfo, originalHp);
         typeMatchup = GetBattlerTypeMatchup(switchContext->opposingBattler, switchContext->battler);
         canSwitchinWin1v1 = FALSE;
         bool32 anyMoveCanWin1v1 = FALSE;

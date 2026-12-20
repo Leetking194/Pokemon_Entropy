@@ -2673,7 +2673,6 @@ BattleScript_BattlerFormChangeNoPopup::
 BattleScript_BattlerFormChangeFromAfterAnimation::
 	handleformchange BS_SCRIPTING, 1
 	switchinabilities BS_SCRIPTING
-	jumpifability BS_SCRIPTING, ABILITY_DISGUISE, BattleScript_ApplyDisguiseFormChangeHPLoss
 	return
 
 BattleScript_ZenMode::
@@ -2696,7 +2695,14 @@ BattleScript_BattlerFormChangeDisguise::
 	printstring STRINGID_PKMNDISGUISEWASBUSTED
 	waitmessage B_WAIT_TIME_SHORT
 	call BattleScript_BattlerFormChangeFromAfterAnimation
-	return
+	goto BattleScript_ApplyDisguiseFormChangeHPLoss
+
+BattleScript_DisguiseBreak::
+	call BattleScript_AbilityPopUp
+	pause B_WAIT_TIME_LONG
+	printstring STRINGID_PKMNDISGUISEWASBUSTED
+	waitmessage B_WAIT_TIME_SHORT
+	goto BattleScript_ApplyDisguiseFormChangeHPLoss
 
 BattleScript_BattlerFormChangeWithString::
 	pause 5

@@ -286,6 +286,11 @@ static bool32 HandleEndTurnFutureSight(struct BattleCalcValues *cv, enum Battler
         else
             gSpecialStatuses[gBattlerAttacker].attackerInParty = TRUE;
 
+        // Delayed hits skip normal move initialization. Don't inherit the
+        // previous action's bypass flag or use a replacement's ability.
+        if (gBattleMons[gBattlerTarget].ability == ABILITY_DISGUISE)
+            gBattleStruct->moldBreakerActive = isOnField && IsMoldBreakerTypeAbility(gBattlerAttacker, GetBattlerAbility(gBattlerAttacker), gCurrentMove);
+
         gBattleScripting.animTurn = 1; // to play correct anim
         BattleScriptCall(BattleScript_MonTookFutureAttack);
         effect = TRUE;
