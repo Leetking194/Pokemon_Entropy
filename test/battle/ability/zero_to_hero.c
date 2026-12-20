@@ -2583,3 +2583,2220 @@ WILD_BATTLE_TEST("Zero to Hero native Palafin reverts to Zero Form after escapin
         EXPECT_EQ(GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPEED), 120);
     }
 }
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when switching out through Baton Pass")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_BATON_PASS) == EFFECT_BATON_PASS);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_BATON_PASS);
+            SEND_OUT(player, 1);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BATON_PASS, player);
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero heroic stat bonuses are not transferred through Baton Pass")
+{
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_BATON_PASS) == EFFECT_BATON_PASS);
+        ASSUME_STAT_CHANGE(MOVE_SWORDS_DANCE, attack: +2);
+
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(45);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            SWITCH(player, 1);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            MOVE(player, MOVE_SWORDS_DANCE);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            MOVE(player, MOVE_BATON_PASS);
+            SEND_OUT(player, 2);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_SWORDS_DANCE, player);
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BATON_PASS, player);
+        NOT ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 2);
+
+        // Heroic activation belongs to the original party member.
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][2].zeroToHeroTriggered);
+
+        // The recipient retains its ordinary stats.
+        EXPECT_EQ(player->maxHP, 95);
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+        EXPECT_EQ(player->speed, 45);
+
+        // Only the ordinary stat-stage boost is transferred.
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE + 2);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when switching out through Eject Button")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_BUTTON) == HOLD_EFFECT_EJECT_BUTTON);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_BUTTON);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Level(50);
+            Attack(50);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_BITE, criticalHit: FALSE);
+            SEND_OUT(player, 1);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BITE, opponent);
+        HP_BAR(player);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+
+        if (native)
+            MESSAGE("Palafin is switched out with the Eject Button!");
+        else
+            MESSAGE("Duskull is switched out with the Eject Button!");
+
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT(player->hp > 0);
+        EXPECT(player->hp < player->maxHP);
+        EXPECT_EQ(player->item, ITEM_NONE);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when an Eject Button holder faints")
+{
+    enum Species species;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_BUTTON) == HOLD_EFFECT_EJECT_BUTTON);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_BUTTON);
+            Level(50);
+            HP(1);
+            Speed(120);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Level(50);
+            Attack(50);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_BITE, criticalHit: FALSE);
+            SEND_OUT(player, 1);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BITE, opponent);
+        HP_BAR(player, hp: 0);
+
+        if (species == SPECIES_PALAFIN_ZERO)
+            MESSAGE("Palafin fainted!");
+        else
+            MESSAGE("Duskull fainted!");
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Palafin underwent a heroic transformation!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_WOBBUFFET);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 1);
+
+        // Fainting must not count as a successful switch-out.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The replacement must not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The original Pokemon retains its species and unconsumed item.
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPECIES),
+            species);
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_HELD_ITEM),
+            ITEM_EJECT_BUTTON);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Eject Button without an available replacement")
+{
+    enum Species species;
+    bool32 native;
+    bool32 faintedTeammate;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = TRUE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_BUTTON) == HOLD_EFFECT_EJECT_BUTTON);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_BUTTON);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        if (faintedTeammate) {
+            PLAYER(SPECIES_WOBBUFFET) {
+                Ability(ABILITY_DAMP);
+                HP(0);
+                Speed(30);
+            }
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Level(50);
+            Attack(50);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_BITE, criticalHit: FALSE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BITE, opponent);
+        HP_BAR(player);
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull is switched out with the Eject Button!");
+            MESSAGE("Palafin is switched out with the Eject Button!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT(player->hp > 0);
+        EXPECT(player->hp < player->maxHP);
+
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(player->item, ITEM_EJECT_BUTTON);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when switching out through Eject Pack")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_PACK) == HOLD_EFFECT_EJECT_PACK);
+        ASSUME_STAT_CHANGE(MOVE_CHARM, attack: -2);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_PACK);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_CHARM);
+            SEND_OUT(player, 1);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_CHARM, opponent);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+
+        if (native)
+            MESSAGE("Palafin is switched out with the Eject Pack!");
+        else
+            MESSAGE("Duskull is switched out with the Eject Pack!");
+
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->item, ITEM_NONE);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+
+        // Switching removes the negative stat stages from Charm.
+        // Heroic bonuses remain independent of those stat stages.
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Eject Pack without an available replacement")
+{
+    enum Species species;
+    bool32 native;
+    bool32 faintedTeammate;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = TRUE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_PACK) == HOLD_EFFECT_EJECT_PACK);
+        ASSUME_STAT_CHANGE(MOVE_CHARM, attack: -2);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_PACK);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        if (faintedTeammate) {
+            PLAYER(SPECIES_WOBBUFFET) {
+                Ability(ABILITY_DAMP);
+                HP(0);
+                Speed(30);
+            }
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_CHARM);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_CHARM, opponent);
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull is switched out with the Eject Pack!");
+            MESSAGE("Palafin is switched out with the Eject Pack!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(player->item, ITEM_EJECT_PACK);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        // Charm succeeds, but no switch occurs to reset the stat stages.
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE - 2);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Eject Pack when stat reduction is prevented")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_EJECT_PACK) == HOLD_EFFECT_EJECT_PACK);
+        ASSUME_STAT_CHANGE(MOVE_CHARM, attack: -2);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_EJECT_PACK);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_PROTECT);
+            MOVE(opponent, MOVE_CHARM);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_PROTECT, player);
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull is switched out with the Eject Pack!");
+            MESSAGE("Palafin is switched out with the Eject Pack!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(player->item, ITEM_EJECT_PACK);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        // Neither party member should record heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // Both Pokemon retain their ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        // Protect prevents Charm from lowering Attack.
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when forced out by Red Card")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_RED_CARD);
+            Level(50);
+            MaxHP(500);
+            HP(500);
+            Defense(100);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_SCRATCH, criticalHit: FALSE);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_SCRATCH, player);
+        HP_BAR(opponent);
+        ITEM_POPUP(opponent, ITEM_RED_CARD);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, opponent);
+
+        if (native)
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Palafin!");
+        else
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Duskull!");
+
+        MESSAGE("Wynaut was dragged out!");
+
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(opponent->item, ITEM_NONE);
+        EXPECT(opponent->hp > 0);
+        EXPECT(opponent->hp < opponent->maxHP);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        // The replacement must not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The Red Card holder must not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Red Card without an available replacement")
+{
+    enum Species species;
+    bool32 native;
+    bool32 faintedTeammate;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = TRUE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        if (faintedTeammate) {
+            PLAYER(SPECIES_WYNAUT) {
+                Ability(ABILITY_DAMP);
+                HP(0);
+                Speed(30);
+            }
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_RED_CARD);
+            Level(50);
+            MaxHP(500);
+            HP(500);
+            Defense(100);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_SCRATCH, criticalHit: FALSE);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_SCRATCH, player);
+        HP_BAR(opponent);
+
+        NONE_OF {
+            ITEM_POPUP(opponent, ITEM_RED_CARD);
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, opponent);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Duskull!");
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Palafin!");
+            MESSAGE("Wynaut was dragged out!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(opponent->item, ITEM_RED_CARD);
+        EXPECT(opponent->hp > 0);
+        EXPECT(opponent->hp < opponent->maxHP);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+
+        // No successful switch means no heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        if (faintedTeammate) {
+            EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+            EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+        }
+
+        // The Red Card holder also remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Red Card when the item holder faints")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_RED_CARD);
+            Level(50);
+            HP(1);
+            Defense(100);
+            Speed(20);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(10);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_SCRATCH, criticalHit: FALSE);
+            SEND_OUT(opponent, 1);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_SCRATCH, player);
+        HP_BAR(opponent, hp: 0);
+        MESSAGE("The opposing Wobbuffet fainted!");
+
+        NONE_OF {
+            ITEM_POPUP(opponent, ITEM_RED_CARD);
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, opponent);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Duskull!");
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Palafin!");
+            MESSAGE("Wynaut was dragged out!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 1);
+
+        // The fainted opponent must retain its unconsumed Red Card.
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_OPPONENT_A][0], MON_DATA_HELD_ITEM),
+            ITEM_RED_CARD
+        );
+
+        // Neither player party member has successfully switched out.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // Neither opponent inherits heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][1].transformZeroToHero);
+
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate for the Red Card holder when the attacker switches out")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Item(ITEM_RED_CARD);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Level(50);
+            Attack(50);
+            Speed(20);
+        }
+
+        OPPONENT(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(10);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_CELEBRATE);
+            MOVE(opponent, MOVE_BITE, criticalHit: FALSE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BITE, opponent);
+        HP_BAR(player);
+        ITEM_POPUP(player, ITEM_RED_CARD);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, player);
+
+        if (native)
+            MESSAGE("Palafin held up its Red Card against the opposing Wobbuffet!");
+        else
+            MESSAGE("Duskull held up its Red Card against the opposing Wobbuffet!");
+
+        MESSAGE("The opposing Wynaut was dragged out!");
+
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            ABILITY_POPUP(opponent, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT(player->hp > 0);
+        EXPECT(player->hp < player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(player->item, ITEM_NONE);
+
+        // Only the opposing attacker was switched out.
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 1);
+        EXPECT_EQ(opponent->species, SPECIES_WYNAUT);
+
+        // The Red Card holder never left the battlefield.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The player's reserve Pokemon remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // Neither opposing Pokemon inherits heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][1].transformZeroToHero);
+
+        // The Red Card holder retains its ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when Red Card switching is prevented by Ingrain")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_RED_CARD);
+            Level(50);
+            MaxHP(500);
+            HP(500);
+            Defense(100);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_INGRAIN);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+        TURN {
+            MOVE(player, MOVE_SCRATCH, criticalHit: FALSE);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_INGRAIN, player);
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_SCRATCH, player);
+        HP_BAR(opponent);
+        ITEM_POPUP(opponent, ITEM_RED_CARD);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, opponent);
+
+        if (native) {
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Palafin!");
+            MESSAGE("Palafin is anchored in place with its roots!");
+        } else {
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Duskull!");
+            MESSAGE("Duskull is anchored in place with its roots!");
+        }
+
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Wynaut was dragged out!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(opponent->item, ITEM_NONE);
+        EXPECT(opponent->hp > 0);
+        EXPECT(opponent->hp < opponent->maxHP);
+
+        // Red Card was consumed, but the attacker never switched.
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Both Pokemon retain their ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when Red Card switching is prevented by Dynamax")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetItemHoldEffect(ITEM_RED_CARD) == HOLD_EFFECT_RED_CARD);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            DynamaxLevel(10);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_RED_CARD);
+            Level(50);
+            MaxHP(500);
+            HP(500);
+            Defense(100);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_MAX_STRIKE, player);
+        HP_BAR(opponent);
+        ITEM_POPUP(opponent, ITEM_RED_CARD);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_HELD_ITEM_EFFECT, opponent);
+
+        if (native)
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Palafin!");
+        else
+            MESSAGE("The opposing Wobbuffet held up its Red Card against Duskull!");
+
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Wynaut was dragged out!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(opponent->item, ITEM_NONE);
+        EXPECT(opponent->hp > 0);
+        EXPECT(opponent->hp < opponent->maxHP);
+
+        // Dynamax prevents Red Card from forcing a switch.
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        // Neither Dynamax nor the failed switch triggers Zero to Hero.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Dynamax doubles HP but does not grant heroic stat bonuses.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 350);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 190);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+
+        // Max Strike still successfully lowers the opponent's Speed.
+        EXPECT_EQ(opponent->statStages[STAT_SPEED], DEFAULT_STAT_STAGE - 1);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when switching out through Teleport")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_8);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_CELEBRATE);
+            SEND_OUT(player, 1);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        // Teleport has negative priority despite the user's higher Speed.
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_CELEBRATE, opponent);
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+        SEND_IN_MESSAGE("Wynaut");
+
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        // The heroic transformation has been announced.
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The replacement does not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Heroic bonuses are independent of stat stages.
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate through Teleport without an available replacement")
+{
+    enum Species species;
+    bool32 native;
+    bool32 faintedTeammate;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; faintedTeammate = TRUE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; faintedTeammate = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_8);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        if (faintedTeammate) {
+            PLAYER(SPECIES_WYNAUT) {
+                Ability(ABILITY_DAMP);
+                HP(0);
+                Speed(30);
+            }
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_CELEBRATE, opponent);
+
+        if (native)
+            MESSAGE("Palafin used Teleport!");
+        else
+            MESSAGE("Duskull used Teleport!");
+
+        MESSAGE("But it failed!");
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        // A failed Teleport must not trigger heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        if (faintedTeammate) {
+            EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+            EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+        }
+
+        // The opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Both Pokemon retain their ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when the user faints before executing Teleport")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_8);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            HP(1);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Level(50);
+            Attack(50);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_BITE, criticalHit: FALSE);
+            SEND_OUT(player, 1);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_BITE, opponent);
+        HP_BAR(player, hp: 0);
+
+        if (native)
+            MESSAGE("Palafin fainted!");
+        else
+            MESSAGE("Duskull fainted!");
+
+        SEND_IN_MESSAGE("Wynaut");
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull used Teleport!");
+            MESSAGE("Palafin used Teleport!");
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        // The fainted Pokemon was replaced by Wynaut.
+        EXPECT_EQ(player->species, SPECIES_WYNAUT);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 1);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+        EXPECT(player->hp > 0);
+
+        // Fainting must not count as a successful switch.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The replacement must not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // The fainted Pokemon retains its original species.
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPECIES),
+            species
+        );
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_HP),
+            0
+        );
+
+        // The fainted Pokemon retains its ordinary permanent stats.
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_ATK),
+            native ? 90 : 60
+        );
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_DEF),
+            native ? 92 : 110
+        );
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPATK),
+            native ? 73 : 50
+        );
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPDEF),
+            native ? 82 : 110
+        );
+
+        EXPECT_EQ(
+            GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPEED),
+            native ? 120 : 45
+        );
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when Teleport is prevented by Taunt")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        ASSUME(GetMoveEffect(MOVE_TAUNT) == EFFECT_TAUNT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_8);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_TAUNT);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TAUNT, opponent);
+
+        if (native)
+            MESSAGE("Palafin fell for the taunt!");
+        else
+            MESSAGE("Duskull fell for the taunt!");
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+
+        // Neither Pokemon switched out.
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        // Taunt prevented heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The available replacement remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Both Pokemon retain their ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when Teleport bypasses Arena Trap")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_8);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Item(ITEM_SHED_SHELL);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_DIGLETT) {
+            Ability(ABILITY_ARENA_TRAP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_CELEBRATE);
+            SEND_OUT(player, 1);
+        }
+        TURN {
+            SWITCH(player, 0);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_CELEBRATE, opponent);
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+        SEND_IN_MESSAGE("Wynaut");
+
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+
+        if (native)
+            MESSAGE("Palafin underwent a heroic transformation!");
+        else
+            MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+        EXPECT_EQ(opponent->species, SPECIES_DIGLETT);
+        EXPECT_EQ(opponent->ability, ABILITY_ARENA_TRAP);
+
+        if (native) {
+            EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 180);
+            EXPECT_EQ(player->defense, 117);
+            EXPECT_EQ(player->spAttack, 126);
+            EXPECT_EQ(player->spDefense, 107);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->species, SPECIES_DUSKULL);
+            EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 150);
+            EXPECT_EQ(player->defense, 135);
+            EXPECT_EQ(player->spAttack, 103);
+            EXPECT_EQ(player->spDefense, 135);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        // Heroic transformation was successfully announced.
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The replacement does not inherit heroic activation.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The trapping opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when Teleport fails under pre-Generation 8 rules")
+{
+    enum Species species;
+    bool32 native;
+
+    PARAMETRIZE { species = SPECIES_DUSKULL; native = FALSE; }
+    PARAMETRIZE { species = SPECIES_PALAFIN_ZERO; native = TRUE; }
+
+    GIVEN {
+        ASSUME(GetMoveEffect(MOVE_TELEPORT) == EFFECT_TELEPORT);
+        WITH_CONFIG(B_TELEPORT_BEHAVIOR, GEN_7);
+
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+            Speed(native ? 120 : 45);
+        }
+
+        PLAYER(SPECIES_WYNAUT) {
+            Ability(ABILITY_DAMP);
+            Speed(30);
+        }
+
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Ability(ABILITY_DAMP);
+            Speed(20);
+        }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_TELEPORT);
+            MOVE(opponent, MOVE_CELEBRATE);
+        }
+    } SCENE {
+        if (native)
+            MESSAGE("Palafin used Teleport!");
+        else
+            MESSAGE("Duskull used Teleport!");
+
+        MESSAGE("But it failed!");
+
+        NONE_OF {
+            ANIMATION(ANIM_TYPE_MOVE, MOVE_TELEPORT, player);
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+            MESSAGE("Palafin underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->species, species);
+
+        // Neither Pokemon switched out.
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 0);
+
+        // Generation 7 Teleport cannot trigger heroic activation
+        // in a trainer battle.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].transformZeroToHero);
+
+        // The healthy replacement remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].transformZeroToHero);
+
+        // The opponent remains unaffected.
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].transformZeroToHero);
+
+        // Both Pokemon retain their ordinary stats.
+        if (native) {
+            EXPECT_EQ(player->maxHP, 175);
+            EXPECT_EQ(player->attack, 90);
+            EXPECT_EQ(player->defense, 92);
+            EXPECT_EQ(player->spAttack, 73);
+            EXPECT_EQ(player->spDefense, 82);
+            EXPECT_EQ(player->speed, 120);
+        } else {
+            EXPECT_EQ(player->maxHP, 95);
+            EXPECT_EQ(player->attack, 60);
+            EXPECT_EQ(player->defense, 110);
+            EXPECT_EQ(player->spAttack, 50);
+            EXPECT_EQ(player->spDefense, 110);
+            EXPECT_EQ(player->speed, 45);
+        }
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+SINGLE_BATTLE_TEST("Zero to Hero follows Parting Shot switch eligibility, not the direction of stat changes")
+{
+    enum Ability ability;
+    u32 gen;
+    bool32 switches;
+
+    PARAMETRIZE { ability = ABILITY_DAMP; gen = GEN_7; switches = TRUE; }
+    PARAMETRIZE { ability = ABILITY_CONTRARY; gen = GEN_7; switches = TRUE; }
+    PARAMETRIZE { ability = ABILITY_CLEAR_BODY; gen = GEN_7; switches = FALSE; }
+    PARAMETRIZE { ability = ABILITY_CLEAR_BODY; gen = GEN_6; switches = TRUE; }
+    PARAMETRIZE { ability = ABILITY_SOUNDPROOF; gen = GEN_7; switches = FALSE; }
+
+    GIVEN {
+        WITH_CONFIG(B_PARTING_SHOT_SWITCH, gen);
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ability); }
+    } WHEN {
+        TURN {
+            MOVE(player, MOVE_PARTING_SHOT);
+            MOVE(opponent, MOVE_CELEBRATE);
+            if (switches)
+                SEND_OUT(player, 1);
+        }
+    } THEN {
+        EXPECT_EQ(gBattlerPartyIndexes[0], switches ? 1 : 0);
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered == switches);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+        if (ability == ABILITY_CONTRARY)
+            EXPECT_EQ(opponent->statStages[STAT_ATK], DEFAULT_STAT_STAGE + 1);
+        else if (ability == ABILITY_DAMP)
+            EXPECT_EQ(opponent->statStages[STAT_ATK], DEFAULT_STAT_STAGE - 1);
+        else
+            EXPECT_EQ(opponent->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero checks the actual switcher after Parting Shot reflection")
+{
+    bool32 magicCoat;
+
+    PARAMETRIZE { magicCoat = FALSE; }
+    PARAMETRIZE { magicCoat = TRUE; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_ESPEON) { Ability(magicCoat ? ABILITY_ZERO_TO_HERO : ABILITY_MAGIC_BOUNCE); }
+        OPPONENT(SPECIES_WYNAUT);
+    } WHEN {
+        TURN {
+            if (magicCoat)
+                MOVE(opponent, MOVE_MAGIC_COAT);
+            MOVE(player, MOVE_PARTING_SHOT);
+            SEND_OUT(opponent, 1);
+        }
+    } THEN {
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE - 1);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 1);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(gBattleStruct->partyState[B_TRAINER_OPPONENT_A][0].zeroToHeroTriggered == magicCoat);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_OPPONENT_A][1].zeroToHeroTriggered);
+    }
+}
+
+WILD_BATTLE_TEST("Zero to Hero does not activate when Roar ends a wild battle")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); Level(50); }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_DAMP); Level(51); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, MOVE_ROAR); }
+    } THEN {
+        EXPECT_EQ(gBattleOutcome, B_OUTCOME_MON_TELEPORTED);
+        EXPECT(gBattleStruct != NULL);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero requires a replacement for Parting Shot, Chilly Reception and Shed Tail")
+{
+    enum Move move;
+
+    PARAMETRIZE { move = MOVE_PARTING_SHOT; }
+    PARAMETRIZE { move = MOVE_CHILLY_RECEPTION; }
+    PARAMETRIZE { move = MOVE_SHED_TAIL; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_DAMP); }
+    } WHEN {
+        TURN { MOVE(player, move); MOVE(opponent, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        if (move == MOVE_PARTING_SHOT) {
+            EXPECT_EQ(opponent->statStages[STAT_ATK], DEFAULT_STAT_STAGE - 1);
+            EXPECT_EQ(opponent->statStages[STAT_SPATK], DEFAULT_STAT_STAGE - 1);
+        } else if (move == MOVE_CHILLY_RECEPTION) {
+            EXPECT(gBattleWeather & B_WEATHER_ICY_ANY);
+        } else {
+            EXPECT(!player->volatiles.substitute);
+            EXPECT_EQ(player->hp, player->maxHP);
+        }
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates through Chilly Reception even when primal weather blocks snow")
+{
+    bool32 primal;
+
+    PARAMETRIZE { primal = FALSE; }
+    PARAMETRIZE { primal = TRUE; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_KYOGRE) { Item(primal ? ITEM_BLUE_ORB : ITEM_NONE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CHILLY_RECEPTION); MOVE(opponent, MOVE_CELEBRATE); SEND_OUT(player, 1); }
+    } THEN {
+        EXPECT(gBattleWeather & (primal ? B_WEATHER_RAIN_PRIMAL : B_WEATHER_ICY_ANY));
+        EXPECT_EQ(gBattlerPartyIndexes[0], 1);
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][1].zeroToHeroTriggered);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates on Shed Tail but only the Substitute transfers")
+{
+    bool32 alreadyHeroic;
+
+    PARAMETRIZE { alreadyHeroic = FALSE; }
+    PARAMETRIZE { alreadyHeroic = TRUE; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); HPIV(31); Level(50); }
+        PLAYER(SPECIES_WYNAUT);
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            Level(50);
+        }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_DAMP); }
+    } WHEN {
+        if (alreadyHeroic) {
+            TURN { SWITCH(player, 1); MOVE(opponent, MOVE_CELEBRATE); }
+            TURN { SWITCH(player, 0); MOVE(opponent, MOVE_CELEBRATE); }
+        }
+        TURN { MOVE(player, MOVE_SHED_TAIL); MOVE(opponent, MOVE_CELEBRATE); SEND_OUT(player, 2); }
+    } THEN {
+        EXPECT_EQ(gBattlerPartyIndexes[0], 2);
+        EXPECT(gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][2].zeroToHeroTriggered);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][2].transformZeroToHero);
+        EXPECT(player->volatiles.substitute);
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero stays inactive when Shed Tail cannot create a Substitute")
+{
+    bool32 existingSubstitute;
+
+    PARAMETRIZE { existingSubstitute = FALSE; }
+    PARAMETRIZE { existingSubstitute = TRUE; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            HPIV(31);
+            Level(50);
+            // Shed Tail costs 48 of 95 HP. Exactly 48 HP is insufficient.
+            HP(existingSubstitute ? 95 : 48);
+        }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_DAMP); }
+    } WHEN {
+        if (existingSubstitute) {
+            TURN { MOVE(player, MOVE_SUBSTITUTE); MOVE(opponent, MOVE_CELEBRATE); }
+        }
+        TURN { MOVE(player, MOVE_SHED_TAIL); MOVE(opponent, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT_EQ(player->hp, existingSubstitute ? 72 : 48);
+        EXPECT(player->volatiles.substitute == existingSubstitute);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero stays inactive when Protect or Taunt blocks Parting Shot")
+{
+    enum Move blocker;
+
+    PARAMETRIZE { blocker = MOVE_PROTECT; }
+    PARAMETRIZE { blocker = MOVE_TAUNT; }
+
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_ZERO_TO_HERO); Speed(45); }
+        PLAYER(SPECIES_WYNAUT) { Speed(30); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_DAMP); Speed(90); }
+    } WHEN {
+        TURN { MOVE(opponent, blocker); MOVE(player, MOVE_PARTING_SHOT); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, blocker, opponent);
+    } THEN {
+        EXPECT_EQ(opponent->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(opponent->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(gBattlerPartyIndexes[0], 0);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+    }
+}

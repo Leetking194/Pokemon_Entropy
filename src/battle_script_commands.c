@@ -2680,40 +2680,44 @@ static void Cmd_moveend(void)
         gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
-// Pokemon Entropy: Universal Zero to Hero.
-// Record activation only when a living Pokemon switches out.
-static void TryActivateUniversalZeroToHero(enum BattlerId battler)
+// Pokemon Entropy: Unified Zero to Hero activation.
+// Execute during a genuine switch-out, before the battler leaves the field.
+static void TryActivateZeroToHeroOnSwitchOut(enum BattlerId battler)
 {
-    if (IsBattlerAlive(battler)
-     && GetBattlerAbility(battler) == ABILITY_ZERO_TO_HERO
-     && !gBattleMons[battler].volatiles.transformed
-     && gBattleMons[battler].species != SPECIES_PALAFIN_ZERO
-     && gBattleMons[battler].species != SPECIES_PALAFIN_HERO)
+    if (!IsBattlerPresent(battler))
+        return;
+
+    if (GetBattlerAbility(battler) != ABILITY_ZERO_TO_HERO)
+        return;
+
+    if (gBattleMons[battler].volatiles.transformed)
+        return;
+
+    switch (gBattleMons[battler].species)
     {
+    case SPECIES_PALAFIN_ZERO:
+        TryBattleFormChange(
+            battler,
+            FORM_CHANGE_BATTLE_SWITCH_OUT,
+            ABILITY_ZERO_TO_HERO);
+        break;
+
+    case SPECIES_PALAFIN_HERO:
+        // Already transformed. No additional activation is needed.
+        break;
+
+    default:
         GetBattlerPartyState(battler)->zeroToHeroTriggered = TRUE;
+        break;
     }
 }
 
 static void Cmd_returnatktoball(void)
 {
-    CMD_ARGS(bool8 isSwitchingOut);
+    CMD_ARGS();
 
     if (!(gHitMarker & HITMARKER_FAINTED(gBattlerAttacker)))
     {
-        if (cmd->isSwitchingOut && IsBattlerAlive(gBattlerAttacker))
-        {
-            // Native Palafin transforms only after a successful switch.
-            if (gBattleMons[gBattlerAttacker].species == SPECIES_PALAFIN_ZERO)
-            {
-                TryBattleFormChange(
-                    gBattlerAttacker,
-                    FORM_CHANGE_BATTLE_SWITCH_OUT,
-                    GetBattlerAbility(gBattlerAttacker));
-            }
-
-            TryActivateUniversalZeroToHero(gBattlerAttacker);
-        }
-
         BtlController_EmitReturnMonToBall(
             gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
         MarkBattlerForControllerExec(gBattlerAttacker);
@@ -3340,11 +3344,15 @@ static void Cmd_returntoball(void)
     BtlController_EmitReturnMonToBall(battler, B_COMM_TO_CONTROLLER, TRUE);
     MarkBattlerForControllerExec(battler);
 
-    // Don't always execute a form change here otherwise we can stomp gigantamax
-    if (!cmd->changingForm)
+    // Don't always execute a form change here otherwise we can stomp gigantamax.
+    // Native Palafin's transformation is handled by the switch-out ability hook.
+    if (!cmd->changingForm
+     && gBattleMons[battler].species != SPECIES_PALAFIN_ZERO)
     {
-        TryActivateUniversalZeroToHero(battler);
-        TryBattleFormChange(battler, FORM_CHANGE_BATTLE_SWITCH_OUT, GetBattlerAbility(battler));
+        TryBattleFormChange(
+            battler,
+            FORM_CHANGE_BATTLE_SWITCH_OUT,
+            GetBattlerAbility(battler));
     }
 
     gBattlescriptCurrInstr = cmd->nextInstr;
@@ -5266,9 +5274,12 @@ static void Cmd_trysetvolatile(void)
 
 static void Cmd_switchoutabilities(void)
 {
-    CMD_ARGS(u8 battler);
+    CMD_ARGS(u8 battler, bool8 hasReplacement);
 
     enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
+
+    if (cmd->hasReplacement)
+        TryActivateZeroToHeroOnSwitchOut(battler);
 
     if (GetActiveGimmick(battler) == GIMMICK_Z_MOVE)
         SetActiveGimmick(battler, GIMMICK_NONE);
