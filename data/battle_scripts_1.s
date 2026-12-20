@@ -1483,10 +1483,10 @@ BattleScript_FaintedMonTryChoose:
 	hpthresholds2 BS_ATTACKER
 	printstring STRINGID_RETURNMON
 	switchoutabilities BS_ATTACKER
-	waitstate
-	returnatktoball
-	waitstate
-	drawpartystatussummary BS_ATTACKER
+    waitstate
+    returnatktoball
+    waitstate
+    drawpartystatussummary BS_ATTACKER
 	getswitchedmondata BS_ATTACKER
 	switchindataupdate BS_ATTACKER
 	hpthresholds BS_ATTACKER
@@ -1771,11 +1771,11 @@ BattleScript_ActionSwitch::
 	end
 
 BattleScript_DoSwitchOut::
-	undodynamax BS_ATTACKER
-	waitstate
-	returnatktoball
-	waitstate
-	switchoutabilities BS_ATTACKER
+    undodynamax BS_ATTACKER
+    waitstate
+    returnatktoball
+    waitstate
+    switchoutabilities BS_ATTACKER
 	drawpartystatussummary BS_ATTACKER
 	switchhandleorder BS_ATTACKER, 1
 	getswitchedmondata BS_ATTACKER
@@ -2079,6 +2079,7 @@ BattleScript_BideNoEnergyToAttack::
 
 BattleScript_RoarSuccessSwitch::
 	call BattleScript_RoarSuccessRet
+	switchoutabilities BS_TARGET
 	getswitchedmondata BS_TARGET
 	switchindataupdate BS_TARGET
 	trytoclearprimalweather
@@ -2100,6 +2101,7 @@ BattleScript_RoarSuccessSwitch_Ret:
 
 BattleScript_RoarSuccessEndBattle::
 	call BattleScript_RoarSuccessRet
+	switchoutabilities BS_TARGET, FALSE @ Wild escape has no replacement.
 	setbyte sSWITCH_CASE, B_SWITCH_NORMAL
 	setteleportoutcome BS_ATTACKER
 	finishaction
@@ -2112,7 +2114,6 @@ BattleScript_RoarSuccessRet:
 BattleScript_RoarSuccessRet_Ret:
 	returntoball BS_TARGET, FALSE
 	waitstate
-	switchoutabilities BS_TARGET
 	return
 
 BattleScript_MistProtected::

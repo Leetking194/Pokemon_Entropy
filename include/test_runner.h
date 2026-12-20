@@ -32,7 +32,7 @@ void TestRunner_CheckMemory(void);
 
 void TestRunner_Battle_CheckBattleRecordActionType(enum BattlerId battlerId, u32 recordIndex, u32 actionType);
 
-u32 TestRunner_Battle_GetForcedAbility(enum BattleTrainer trainer, enum PartySlot partyIndex);
+u32 TestRunner_Battle_GetForcedAbility(enum BattleTrainer trainer, enum PartySlot partyIndex, enum Species species);
 u32 TestRunner_Battle_GetChosenGimmick(enum BattleTrainer trainer, enum PartySlot partyIndex);
 u32 TestRunner_Battle_GetForcedEnvironment(void);
 void TestRunner_Battle_RecordEffectivenessSound(enum BattlerId battlerId, u32 soundId);

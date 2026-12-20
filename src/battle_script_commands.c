@@ -2680,15 +2680,49 @@ static void Cmd_moveend(void)
         gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
+// Pokemon Entropy: Unified Zero to Hero activation.
+// Execute during a genuine switch-out, before the battler leaves the field.
+static void TryActivateZeroToHeroOnSwitchOut(enum BattlerId battler)
+{
+    if (!IsBattlerPresent(battler))
+        return;
+
+    if (GetBattlerAbility(battler) != ABILITY_ZERO_TO_HERO)
+        return;
+
+    if (gBattleMons[battler].volatiles.transformed)
+        return;
+
+    switch (gBattleMons[battler].species)
+    {
+    case SPECIES_PALAFIN_ZERO:
+        TryBattleFormChange(
+            battler,
+            FORM_CHANGE_BATTLE_SWITCH_OUT,
+            ABILITY_ZERO_TO_HERO);
+        break;
+
+    case SPECIES_PALAFIN_HERO:
+        // Already transformed. No additional activation is needed.
+        break;
+
+    default:
+        GetBattlerPartyState(battler)->zeroToHeroTriggered = TRUE;
+        break;
+    }
+}
+
 static void Cmd_returnatktoball(void)
 {
     CMD_ARGS();
 
     if (!(gHitMarker & HITMARKER_FAINTED(gBattlerAttacker)))
     {
-        BtlController_EmitReturnMonToBall(gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
+        BtlController_EmitReturnMonToBall(
+            gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
         MarkBattlerForControllerExec(gBattlerAttacker);
     }
+
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
@@ -2780,8 +2814,11 @@ static void Cmd_switchindataupdate(void)
     {
         enum BattleTrainer trainer = GetBattlerTrainer(battler);
         enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-        if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-            gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+        trainer, partyIndex, gBattleMons[battler].species);
+
+    if (forcedAbility != ABILITY_NONE)
+        gBattleMons[battler].ability = forcedAbility;
     }
     #endif
 
@@ -2799,6 +2836,9 @@ static void Cmd_switchindataupdate(void)
     }
 
     SwitchInClearSetData(battler, &oldData.volatiles);
+
+        // Pokemon Entropy: Restore battle-only heroic stats.
+        ApplyZeroToHeroStats(battler);
 
     if (HasAnyBattleFlags(BATTLE_TYPE_PALACE)
         && gBattleMons[battler].maxHP / 2 >= gBattleMons[battler].hp
@@ -3304,9 +3344,16 @@ static void Cmd_returntoball(void)
     BtlController_EmitReturnMonToBall(battler, B_COMM_TO_CONTROLLER, TRUE);
     MarkBattlerForControllerExec(battler);
 
-    // Don't always execute a form change here otherwise we can stomp gigantamax
-    if (!cmd->changingForm)
-        TryBattleFormChange(battler, FORM_CHANGE_BATTLE_SWITCH_OUT, GetBattlerAbility(battler));
+    // Don't always execute a form change here otherwise we can stomp gigantamax.
+    // Native Palafin's transformation is handled by the switch-out ability hook.
+    if (!cmd->changingForm
+     && gBattleMons[battler].species != SPECIES_PALAFIN_ZERO)
+    {
+        TryBattleFormChange(
+            battler,
+            FORM_CHANGE_BATTLE_SWITCH_OUT,
+            GetBattlerAbility(battler));
+    }
 
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
@@ -5034,8 +5081,11 @@ static void Cmd_healpartystatus(void)
                 if (gTestRunnerEnabled)
                 {
                     enum BattleTrainer trainer = GetBattlerTrainer(gBattlerAttacker);
-                    if (TestRunner_Battle_GetForcedAbility(trainer, i))
-                        ability = TestRunner_Battle_GetForcedAbility(trainer, i);
+                    enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+                    trainer, i, species);
+
+                if (forcedAbility != ABILITY_NONE)
+                    ability = forcedAbility;
                 }
                 #endif
             }
@@ -5224,9 +5274,12 @@ static void Cmd_trysetvolatile(void)
 
 static void Cmd_switchoutabilities(void)
 {
-    CMD_ARGS(u8 battler);
+    CMD_ARGS(u8 battler, bool8 hasReplacement);
 
     enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
+
+    if (cmd->hasReplacement)
+        TryActivateZeroToHeroOnSwitchOut(battler);
 
     if (GetActiveGimmick(battler) == GIMMICK_Z_MOVE)
         SetActiveGimmick(battler, GIMMICK_NONE);

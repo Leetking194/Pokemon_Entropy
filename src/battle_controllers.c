@@ -1507,8 +1507,11 @@ static u32 GetBattlerMonData(enum BattlerId battler, struct Pokemon *party, enum
         {
             enum BattleTrainer trainer = GetBattlerTrainer(battler);
             enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-            if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-                gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+            enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+            trainer, partyIndex, GetMonData(&party[monId], MON_DATA_SPECIES));
+
+        if (forcedAbility != ABILITY_NONE)
+        gBattleMons[battler].ability = forcedAbility;
         }
         #endif
         break;

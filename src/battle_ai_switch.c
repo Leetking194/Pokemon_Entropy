@@ -60,7 +60,8 @@ static enum Ability GetPartyMonAbilityForSwitchCalc(enum BattlerId battler, enum
     if (gTestRunnerEnabled)
     {
         enum BattleTrainer trainer = !IsPartnerMonFromSameTrainer(battler) ? battler : GetBattlerSide(battler);
-        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(trainer, monIndex);
+        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+        trainer, monIndex, GetMonData(mon, MON_DATA_SPECIES));
         if (forcedAbility != ABILITY_NONE)
             ability = forcedAbility;
     }

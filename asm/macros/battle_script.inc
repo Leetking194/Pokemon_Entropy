@@ -399,7 +399,7 @@
 	.endm
 
 	.macro returnatktoball
-	.byte B_SCR_OP_RETURNATKTOBALL
+    .byte B_SCR_OP_RETURNATKTOBALL
 	.endm
 
 	.macro getswitchedmondata battler:req
@@ -770,9 +770,10 @@
 	.4byte \failInstr
 	.endm
 
-	.macro switchoutabilities battler:req
+	.macro switchoutabilities battler:req, hasReplacement=TRUE
 	.byte B_SCR_OP_SWITCHOUTABILITIES
 	.byte \battler
+	.byte \hasReplacement
 	.endm
 
 	.macro jumpifhasnohp battler:req, jumpInstr:req
