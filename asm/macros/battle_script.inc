@@ -398,9 +398,10 @@
 	moveend 2, \to
 	.endm
 
-	.macro returnatktoball
-	.byte B_SCR_OP_RETURNATKTOBALL
-	.endm
+	.macro returnatktoball isSwitchingOut=FALSE
+    .byte B_SCR_OP_RETURNATKTOBALL
+    .byte \isSwitchingOut
+    .endm
 
 	.macro getswitchedmondata battler:req
 	.byte B_SCR_OP_GETSWITCHEDMONDATA

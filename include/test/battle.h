@@ -778,6 +778,14 @@ struct BattleTrialData
     u8 targetTieCount;
 };
 
+#define MAX_TEST_FORM_ABILITIES 4
+
+struct TestFormAbility
+{
+    enum Species species;
+    enum Ability ability;
+};
+
 struct BattleTestData
 {
     u8 stack[BATTLE_TEST_STACK_SIZE];
@@ -794,6 +802,7 @@ struct BattleTestData
     u8 nature;
     bool8 isShiny;
     enum Ability forcedAbilities[MAX_BATTLE_TRAINERS][PARTY_SIZE];
+    struct TestFormAbility forcedFormAbilities[MAX_BATTLE_TRAINERS][PARTY_SIZE][MAX_TEST_FORM_ABILITIES];
     u8 chosenGimmick[MAX_BATTLE_TRAINERS][PARTY_SIZE];
     u8 forcedEnvironment;
 
@@ -1036,6 +1045,7 @@ struct moveWithPP {
 #define Gender(gender) Gender_(__LINE__, gender)
 #define Nature(nature) Nature_(__LINE__, nature)
 #define Ability(ability) Ability_(__LINE__, ability)
+#define FormAbility(species, ability) FormAbility_(__LINE__, species, ability)
 #define Level(level) Level_(__LINE__, level)
 #define MaxHP(maxHP) MaxHP_(__LINE__, maxHP)
 #define HP(hp) HP_(__LINE__, hp)
@@ -1080,6 +1090,7 @@ void AILogScores(u32 sourceLine);
 void Gender_(u32 sourceLine, u32 gender);
 void Nature_(u32 sourceLine, u32 nature);
 void Ability_(u32 sourceLine, enum Ability ability);
+void FormAbility_(u32 sourceLine, enum Species species, enum Ability ability);
 void Level_(u32 sourceLine, u32 level);
 void MaxHP_(u32 sourceLine, u32 maxHP);
 void HP_(u32 sourceLine, u32 hp);

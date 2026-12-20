@@ -2540,6 +2540,46 @@ void Ability_(u32 sourceLine, enum Ability ability)
     }
 }
 
+void FormAbility_(u32 sourceLine, enum Species species, enum Ability ability)
+{
+    struct TestFormAbility *overrides;
+
+    INVALID_IF(!DATA.currentMon,
+        "FormAbility outside of PLAYER/OPPONENT");
+
+    INVALID_IF(species == SPECIES_NONE || species >= NUM_SPECIES,
+        "Illegal form species id: %d", species);
+
+    INVALID_IF(ability == ABILITY_NONE || ability >= ABILITIES_COUNT,
+        "Illegal form ability id: %d", ability);
+
+    overrides = DATA.forcedFormAbilities
+        [DATA.battlerParty][DATA.currentPartyIndex];
+
+    // Update an existing override for this species.
+    for (u32 i = 0; i < MAX_TEST_FORM_ABILITIES; i++)
+    {
+        if (overrides[i].species == species)
+        {
+            overrides[i].ability = ability;
+            return;
+        }
+    }
+
+    // Otherwise, use the first available override slot.
+    for (u32 i = 0; i < MAX_TEST_FORM_ABILITIES; i++)
+    {
+        if (overrides[i].species == SPECIES_NONE)
+        {
+            overrides[i].species = species;
+            overrides[i].ability = ability;
+            return;
+        }
+    }
+
+    INVALID_IF(TRUE, "Too many form ability overrides");
+}
+
 void Level_(u32 sourceLine, u32 level)
 {
     // TODO: Preserve any explicitly-set stats.
@@ -3854,8 +3894,22 @@ void ValidateFinally(u32 sourceLine)
     INVALID_IF(STATE->parametersCount == 0, "FINALLY without PARAMETRIZE");
 }
 
-u32 TestRunner_Battle_GetForcedAbility(enum BattleTrainer trainer, enum PartySlot partyIndex)
+u32 TestRunner_Battle_GetForcedAbility(enum BattleTrainer trainer, enum PartySlot partyIndex, enum Species species)
 {
+    const struct TestFormAbility *overrides =
+        DATA.forcedFormAbilities[trainer][partyIndex];
+
+    // Form-specific overrides take priority.
+    for (u32 i = 0; i < MAX_TEST_FORM_ABILITIES; i++)
+    {
+        if (overrides[i].species == species
+         && overrides[i].ability != ABILITY_NONE)
+        {
+            return overrides[i].ability;
+        }
+    }
+
+    // Preserve the original party-slot override behavior.
     return DATA.forcedAbilities[trainer][partyIndex];
 }
 

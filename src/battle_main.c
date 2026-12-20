@@ -3051,8 +3051,11 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     {
         enum BattleTrainer trainer = GetBattlerTrainer(battlerLeavingField);
         enum PartySlot partyIndex = gBattlerPartyIndexes[battlerLeavingField];
-        if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-            gBattleMons[battlerLeavingField].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+        trainer, partyIndex, gBattleMons[battlerLeavingField].species);
+
+    if (forcedAbility != ABILITY_NONE)
+    gBattleMons[battlerLeavingField].ability = forcedAbility;
     }
     #endif // TESTING
 
@@ -3163,8 +3166,11 @@ static void DoBattleIntro(void)
                 {
                     enum BattleTrainer trainer = GetBattlerTrainer(battler);
                     enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-                    if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-                        gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+                    enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+                    trainer, partyIndex, gBattleMons[battler].species);
+
+                if (forcedAbility != ABILITY_NONE)
+                    gBattleMons[battler].ability = forcedAbility;
                 }
                 #endif
             }
@@ -3470,8 +3476,11 @@ static void TryDoEventsBeforeFirstTurn(void)
             {
                 enum BattleTrainer trainer = GetBattlerTrainer(battler);
                 enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-                if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-                    gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+                enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+                trainer, partyIndex, gBattleMons[battler].species);
+
+        if (forcedAbility != ABILITY_NONE)
+            gBattleMons[battler].ability = forcedAbility;
             }
         }
         #endif // TESTING

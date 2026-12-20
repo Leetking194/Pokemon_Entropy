@@ -637,7 +637,14 @@ void HandleAction_Switch(void)
     if (gBattleResults.playerSwitchesCounter < 255)
         gBattleResults.playerSwitchesCounter++;
 
-    TryBattleFormChange(gBattlerAttacker, FORM_CHANGE_BATTLE_SWITCH_OUT, GetBattlerAbility(gBattlerAttacker));
+    // Palafin must successfully switch out before transforming.
+    if (gBattleMons[gBattlerAttacker].species != SPECIES_PALAFIN_ZERO)
+{
+    TryBattleFormChange(
+        gBattlerAttacker,
+        FORM_CHANGE_BATTLE_SWITCH_OUT,
+        GetBattlerAbility(gBattlerAttacker));
+}
 }
 
 void HandleAction_UseItem(void)
@@ -9833,8 +9840,11 @@ void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *m
     {
         enum BattleTrainer trainer = GetBattlerTrainer(battler);
         enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-        if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-            gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+        trainer, partyIndex, GetMonData(mon, MON_DATA_SPECIES));
+
+    if (forcedAbility != ABILITY_NONE)
+        gBattleMons[battler].ability = forcedAbility;
     }
     #endif
     gBattleMons[battler].types[0] = GetSpeciesType(gBattleMons[battler].species, 0);

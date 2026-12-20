@@ -2696,14 +2696,29 @@ static void TryActivateUniversalZeroToHero(enum BattlerId battler)
 
 static void Cmd_returnatktoball(void)
 {
-    CMD_ARGS();
+    CMD_ARGS(bool8 isSwitchingOut);
 
     if (!(gHitMarker & HITMARKER_FAINTED(gBattlerAttacker)))
     {
-        TryActivateUniversalZeroToHero(gBattlerAttacker);
-        BtlController_EmitReturnMonToBall(gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
+        if (cmd->isSwitchingOut && IsBattlerAlive(gBattlerAttacker))
+        {
+            // Native Palafin transforms only after a successful switch.
+            if (gBattleMons[gBattlerAttacker].species == SPECIES_PALAFIN_ZERO)
+            {
+                TryBattleFormChange(
+                    gBattlerAttacker,
+                    FORM_CHANGE_BATTLE_SWITCH_OUT,
+                    GetBattlerAbility(gBattlerAttacker));
+            }
+
+            TryActivateUniversalZeroToHero(gBattlerAttacker);
+        }
+
+        BtlController_EmitReturnMonToBall(
+            gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
         MarkBattlerForControllerExec(gBattlerAttacker);
     }
+
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
@@ -2795,8 +2810,11 @@ static void Cmd_switchindataupdate(void)
     {
         enum BattleTrainer trainer = GetBattlerTrainer(battler);
         enum PartySlot partyIndex = gBattlerPartyIndexes[battler];
-        if (TestRunner_Battle_GetForcedAbility(trainer, partyIndex))
-            gBattleMons[battler].ability = TestRunner_Battle_GetForcedAbility(trainer, partyIndex);
+        enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+        trainer, partyIndex, gBattleMons[battler].species);
+
+    if (forcedAbility != ABILITY_NONE)
+        gBattleMons[battler].ability = forcedAbility;
     }
     #endif
 
@@ -5055,8 +5073,11 @@ static void Cmd_healpartystatus(void)
                 if (gTestRunnerEnabled)
                 {
                     enum BattleTrainer trainer = GetBattlerTrainer(gBattlerAttacker);
-                    if (TestRunner_Battle_GetForcedAbility(trainer, i))
-                        ability = TestRunner_Battle_GetForcedAbility(trainer, i);
+                    enum Ability forcedAbility = TestRunner_Battle_GetForcedAbility(
+                    trainer, i, species);
+
+                if (forcedAbility != ABILITY_NONE)
+                    ability = forcedAbility;
                 }
                 #endif
             }

@@ -1483,10 +1483,10 @@ BattleScript_FaintedMonTryChoose:
 	hpthresholds2 BS_ATTACKER
 	printstring STRINGID_RETURNMON
 	switchoutabilities BS_ATTACKER
-	waitstate
-	returnatktoball
-	waitstate
-	drawpartystatussummary BS_ATTACKER
+    waitstate
+    returnatktoball TRUE
+    waitstate
+    drawpartystatussummary BS_ATTACKER
 	getswitchedmondata BS_ATTACKER
 	switchindataupdate BS_ATTACKER
 	hpthresholds BS_ATTACKER
@@ -1771,11 +1771,11 @@ BattleScript_ActionSwitch::
 	end
 
 BattleScript_DoSwitchOut::
-	undodynamax BS_ATTACKER
-	waitstate
-	returnatktoball
-	waitstate
-	switchoutabilities BS_ATTACKER
+    undodynamax BS_ATTACKER
+    waitstate
+    returnatktoball TRUE
+    waitstate
+    switchoutabilities BS_ATTACKER
 	drawpartystatussummary BS_ATTACKER
 	switchhandleorder BS_ATTACKER, 1
 	getswitchedmondata BS_ATTACKER
