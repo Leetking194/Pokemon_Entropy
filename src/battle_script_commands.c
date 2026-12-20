@@ -2480,26 +2480,24 @@ static void Cmd_tryselfconfusiondmgformchange(void)
     CMD_ARGS();
 
     enum Ability ability = GetBattlerAbility(gBattlerAttacker);
-    bool32 wasDisguised = IsMimikyuDisguised(gBattlerAttacker);
+
+    // The selected move can be a status move. This command only runs
+    // once a confusion self-hit is confirmed.
+    if (HasIntactDisguise(gBattlerAttacker, ability, gBattlerPartyIndexes[gBattlerAttacker]))
+    {
+        GetBattlerPartyState(gBattlerAttacker)->disguiseSpent = TRUE;
+        BattleScriptPush(BattleScript_MoveEnd);
+        gBattlescriptCurrInstr = PrepareDisguiseBreak(gBattlerAttacker, FORM_CHANGE_BATTLE_HIT_BY_CONFUSION_SELF_DMG);
+        return;
+    }
 
     if (TryBattleFormChange(gBattlerAttacker, FORM_CHANGE_BATTLE_HIT_BY_CONFUSION_SELF_DMG, ability))
     {
         gBattleScripting.battler = gBattlerAbility = gBattlerAttacker;
-        switch (ability)
-        {
-        case ABILITY_DISGUISE:
-            if (GetConfig(B_DISGUISE_HP_LOSS) >= GEN_8 && wasDisguised)
-                SetPassiveDamageAmount(gBattlerAttacker, GetNonDynamaxMaxHP(gBattlerAttacker) / 8);
-            BattleScriptPush(BattleScript_MoveEnd);
-            gBattlescriptCurrInstr = BattleScript_BattlerFormChangeDisguise;
-            break;
-        default:
-            BattleScriptPush(BattleScript_MoveEnd);
-            gBattlescriptCurrInstr = BattleScript_TargetFormChange;
-            break;
-        }
+        BattleScriptPush(BattleScript_MoveEnd);
+        gBattlescriptCurrInstr = BattleScript_TargetFormChange;
         return;
-    };
+    }
 
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
@@ -5448,13 +5446,8 @@ bool32 DoesSubstituteBlockMove(enum BattlerId battlerAtk, enum BattlerId battler
 
 bool32 DoesDisguiseBlockMove(enum BattlerId battler, enum Move move)
 {
-    if (!IsMimikyuDisguised(battler)
-     || gBattleMons[battler].volatiles.transformed
-     || IsBattleMoveStatus(move)
-     || !IsAbilityAndRecord(battler, GetBattlerAbility(battler), ABILITY_DISGUISE))
-        return FALSE;
-    else
-        return TRUE;
+    return !IsBattleMoveStatus(move)
+        && HasIntactDisguise(battler, GetBattlerAbility(battler), gBattlerPartyIndexes[battler]);
 }
 
 bool32 DoesIceFaceBlockMove(enum BattlerId battler, enum Move move)

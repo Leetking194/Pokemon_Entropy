@@ -1477,8 +1477,41 @@ static bool32 DragonDartsHitsBothTargets(u32 battlerAtk, u32 battlerDef, u32 mov
     return FALSE;
 }
 
+// Only credit a shield for an entire attack when no later strike can land.
+// Use simulated abilities and items. The live bypass/substitute helpers
+// record ability knowledge and must not be used to evaluate predictions.
+bool32 AI_DisguiseBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move)
+{
+    if (move == MOVE_NONE || IsBattleMoveStatus(move)
+     || !HasIntactDisguise(target, gAiLogicData->abilities[target], slot))
+        return FALSE;
+
+    enum Ability ability = gAiLogicData->abilities[attacker];
+    if (gAiLogicData->holdEffects[target] != HOLD_EFFECT_ABILITY_SHIELD
+     && (MoveIgnoresTargetAbility(move) || HasMoldBreakerEffect(attacker, ability, move)))
+        return FALSE;
+
+    if (gBattleMons[target].volatiles.substitute && !MoveIgnoresSubstitute(move)
+     && (GetConfig(B_INFILTRATOR_SUBSTITUTE) < GEN_6 || ability != ABILITY_INFILTRATOR || GetMoveEffect(move) == EFFECT_SKY_DROP))
+        return FALSE;
+
+    if (IsMultiHitMove(move) || (GetMoveStrikeCount(move) > 1 && !DragonDartsHitsBothTargets(attacker, target, move)))
+        return FALSE;
+
+    if (ability == ABILITY_PARENTAL_BOND && !IsZMove(move)
+     && !IsMoveParentalBondBanned(move) && move != MOVE_STRUGGLE
+     && GetMoveEffect(move) != EFFECT_OHKO && !gBattleMoveEffects[GetMoveEffect(move)].twoTurnEffect
+     && !AI_IsDoubleSpreadMove(attacker, move))
+        return FALSE;
+
+    return TRUE;
+}
+
 bool32 CanEndureHit(enum BattlerId battler, enum BattlerId battlerTarget, enum Move move)
 {
+    if (AI_DisguiseBlocksMove(battler, battlerTarget, gBattlerPartyIndexes[battlerTarget], move))
+        return gBattleMons[battlerTarget].hp > GetDisguiseCost(GetNonDynamaxMaxHP(battlerTarget));
+
     if (!IsBattlerAtMaxHp(battlerTarget) || IsMultiHitMove(move))
         return FALSE;
 
@@ -1494,8 +1527,6 @@ bool32 CanEndureHit(enum BattlerId battler, enum BattlerId battlerTarget, enum M
     if (!DoesBattlerIgnoreAbilityChecks(battler, gAiLogicData->abilities[battler], move))
     {
         if (GetConfig(B_STURDY) >= GEN_5 && gAiLogicData->abilities[battlerTarget] == ABILITY_STURDY)
-            return TRUE;
-        if (IsMimikyuDisguised(battlerTarget))
             return TRUE;
         if (gAiLogicData->abilities[battlerTarget] == ABILITY_ICE_FACE
             && gBattleMons[battlerTarget].species == SPECIES_EISCUE_ICE && GetMoveCategory(move) == DAMAGE_CATEGORY_PHYSICAL)
@@ -1868,7 +1899,7 @@ bool32 DoesBattlerIgnoreAbilityChecks(enum BattlerId battlerAtk, enum Ability at
     if (atkAbility == ABILITY_MYCELIUM_MIGHT && IsBattleMoveStatus(move))
         return TRUE;
 
-    if (IsMoldBreakerTypeAbility(battlerAtk, atkAbility, move) || MoveIgnoresTargetAbility(move))
+    if (HasMoldBreakerEffect(battlerAtk, atkAbility, move) || MoveIgnoresTargetAbility(move))
         return TRUE;
 
     return FALSE;
@@ -4949,18 +4980,34 @@ bool32 HasHPForDamagingSetup(enum BattlerId battlerAtk, enum BattlerId battlerDe
 {
     bool32 bestMoveIsPhysical = HasPhysicalBestMove(battlerDef, battlerAtk, AI_DEFENDING);
 
-    if (GetBestDmgFromBattler(battlerDef, battlerAtk, AI_DEFENDING) < ((hpThreshold * gBattleMons[battlerAtk].maxHP) / 100))
+    u32 bestDamage = GetBestDmgFromBattler(battlerDef, battlerAtk, AI_DEFENDING);
+    bool32 safe = bestDamage < (hpThreshold * gBattleMons[battlerAtk].maxHP) / 100;
+    if (bestDamage && HasIntactDisguise(battlerAtk, gAiLogicData->abilities[battlerAtk], gBattlerPartyIndexes[battlerAtk]))
+    {
+        // Check tied threats, including fixed damage moves with zero power.
+        enum Move *moves = GetMovesArray(battlerDef);
+        for (u32 i = 0; i < MAX_MON_MOVES; i++)
+        {
+            if (IsMoveUnusable(i, moves[i], gAiLogicData->moveLimitations[battlerDef])
+             || AI_GetDamage(battlerDef, battlerAtk, i, AI_DEFENDING, gAiLogicData) != bestDamage)
+                continue;
+            if (AI_DisguiseBlocksMove(battlerDef, battlerAtk, gBattlerPartyIndexes[battlerAtk], moves[i]))
+            {
+                if (gBattleMons[battlerAtk].hp <= GetDisguiseCost(GetNonDynamaxMaxHP(battlerAtk)))
+                    return FALSE;
+            }
+            else if (!safe)
+                return FALSE;
+        }
+        return TRUE;
+    }
+    if (safe)
         return TRUE;
 
     if (bestMoveIsPhysical
      && gAiLogicData->abilities[battlerAtk] == ABILITY_ICE_FACE
      && gBattleMons[battlerAtk].species == SPECIES_EISCUE_ICE
      && !IsMoldBreakerTypeAbility(battlerDef, gAiLogicData->abilities[battlerDef], MOVE_NONE)) // ice face will absorb the hit, safe to use setup
-        return TRUE;
-
-    if (gAiLogicData->abilities[battlerAtk] == ABILITY_DISGUISE
-     && IsMimikyuDisguised(battlerAtk)
-     && !IsMoldBreakerTypeAbility(battlerDef, gAiLogicData->abilities[battlerDef], MOVE_NONE)) // disguise will absorb the hit, safe to use setup
         return TRUE;
 
     return FALSE;
@@ -5356,9 +5403,8 @@ bool32 ShouldUseZMove(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum
         uq4_12_t effectiveness;
         struct SimulatedDamage dmg;
 
-        if (gBattleMons[battlerDef].ability == ABILITY_DISGUISE
-            && !MoveIgnoresTargetAbility(zMove)
-            && IsMimikyuDisguised(battlerDef))
+        if (AI_DisguiseBlocksMove(battlerAtk, battlerDef, gBattlerPartyIndexes[battlerDef], zMove)
+         && gBattleMons[battlerDef].hp > GetDisguiseCost(GetNonDynamaxMaxHP(battlerDef)))
             return FALSE; // Don't waste a Z-Move busting disguise
         if (gBattleMons[battlerDef].ability == ABILITY_ICE_FACE
             && !MoveIgnoresTargetAbility(zMove)

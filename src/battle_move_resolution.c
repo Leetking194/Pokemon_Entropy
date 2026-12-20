@@ -2967,7 +2967,7 @@ static inline bool32 DoesBattlerNegateDamage(enum BattlerId battler, enum Abilit
 
     if (gBattleMons[battler].volatiles.transformed)
         return FALSE;
-    if (ability == ABILITY_DISGUISE && IsMimikyuDisguised(battler))
+    if (HasIntactDisguise(battler, ability, gBattlerPartyIndexes[battler]))
         return TRUE;
     if (ability == ABILITY_ICE_FACE && species == SPECIES_EISCUE_ICE && IsBattleMovePhysical(move))
         return TRUE;
@@ -3157,6 +3157,13 @@ static bool32 TryMoveDamageUpdate(struct BattleCalcValues *cv)
             gProtectStructs[cv->battlerDef].survivedOHKO = TRUE;
         if (DoesIceFaceBlockMove(cv->battlerDef, cv->move))
             gProtectStructs[cv->battlerDef].assuranceDoubled = TRUE;
+        else
+        {
+            // Spend at the actual hit, after Substitute. Preserve the hit
+            // bookkeeping below even though the attack dealt zero damage.
+            GetBattlerPartyState(cv->battlerDef)->disguiseSpent = TRUE;
+            gSpecialStatuses[cv->battlerDef].disguiseBroke = TRUE;
+        }
     }
     else
     {

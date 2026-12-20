@@ -136,7 +136,8 @@ struct SpecialStatus
     u8 critMessagePrinted:1;
     u8 protectMessagePrinted:1;
     u8 ateBerry:1;
-    u8 padding:4;
+    u8 disguiseBroke:1; // This strike, until move-end presentation.
+    u8 padding:3;
 
     u8 gemParam:7;
     u8 gemBoost:1;
@@ -571,7 +572,8 @@ struct PartyState
     u32 sentOut:1;
     u32 isKnockedOff:1;
     u32 freezeTurns:2;
-    u32 padding:2;
+    u32 disguiseSpent:1; // Once per party member, even after revival or ability loss.
+    u32 padding:1;
     enum Item usedHeldItem;
 };
 

@@ -348,6 +348,7 @@ extern const u8 BattleScript_BattlerFormChange[];
 extern const u8 BattleScript_BattlerFormChangeNoPopup[];
 extern const u8 BattleScript_ZenMode[];
 extern const u8 BattleScript_BattlerFormChangeDisguise[];
+extern const u8 BattleScript_DisguiseBreak[];
 extern const u8 BattleScript_TargetFormChange[];
 extern const u8 BattleScript_AnticipationActivates[];
 extern const u8 BattleScript_SlowStartEnds[];

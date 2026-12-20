@@ -3041,6 +3041,7 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
 
     // Reset damage to prevent things like red card activating if the switched-in mon is holding it
     gSpecialStatuses[battlerLeavingField].damagedByAttack = FALSE;
+    gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
 
     // Clear selected party ID so Revival Blessing doesn't get confused.
     gSelectedMonPartyId = PARTY_SLOT_NONE;
@@ -3072,6 +3073,7 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
         gBattleMons[battlerLeavingField].statStages[stat] = DEFAULT_STAT_STAGE;
     }
 
+    gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     bool32 keepTransformed = gBattleMons[battlerLeavingField].volatiles.transformed;
     enum Species originalSpecies = gBattleMons[battlerLeavingField].volatiles.transformedMonSpecies;
     memset(&gBattleMons[battlerLeavingField].volatiles, 0, sizeof(struct Volatiles));
