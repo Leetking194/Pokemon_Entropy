@@ -2680,12 +2680,27 @@ static void Cmd_moveend(void)
         gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
+// Pokemon Entropy: Universal Zero to Hero.
+// Record activation only when a living Pokemon switches out.
+static void TryActivateUniversalZeroToHero(enum BattlerId battler)
+{
+    if (IsBattlerAlive(battler)
+     && GetBattlerAbility(battler) == ABILITY_ZERO_TO_HERO
+     && !gBattleMons[battler].volatiles.transformed
+     && gBattleMons[battler].species != SPECIES_PALAFIN_ZERO
+     && gBattleMons[battler].species != SPECIES_PALAFIN_HERO)
+    {
+        GetBattlerPartyState(battler)->zeroToHeroTriggered = TRUE;
+    }
+}
+
 static void Cmd_returnatktoball(void)
 {
     CMD_ARGS();
 
     if (!(gHitMarker & HITMARKER_FAINTED(gBattlerAttacker)))
     {
+        TryActivateUniversalZeroToHero(gBattlerAttacker);
         BtlController_EmitReturnMonToBall(gBattlerAttacker, B_COMM_TO_CONTROLLER, FALSE);
         MarkBattlerForControllerExec(gBattlerAttacker);
     }
@@ -2799,6 +2814,9 @@ static void Cmd_switchindataupdate(void)
     }
 
     SwitchInClearSetData(battler, &oldData.volatiles);
+
+        // Pokemon Entropy: Restore battle-only heroic stats.
+        ApplyZeroToHeroStats(battler);
 
     if (HasAnyBattleFlags(BATTLE_TYPE_PALACE)
         && gBattleMons[battler].maxHP / 2 >= gBattleMons[battler].hp
@@ -3306,7 +3324,10 @@ static void Cmd_returntoball(void)
 
     // Don't always execute a form change here otherwise we can stomp gigantamax
     if (!cmd->changingForm)
+    {
+        TryActivateUniversalZeroToHero(battler);
         TryBattleFormChange(battler, FORM_CHANGE_BATTLE_SWITCH_OUT, GetBattlerAbility(battler));
+    }
 
     gBattlescriptCurrInstr = cmd->nextInstr;
 }

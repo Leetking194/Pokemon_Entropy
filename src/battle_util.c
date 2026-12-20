@@ -3406,14 +3406,16 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
             }
             break;
         case ABILITY_ZERO_TO_HERO:
-            if (GetMonData(GetBattlerMon(battler), MON_DATA_SPECIES) == SPECIES_PALAFIN_HERO
-             && !GetBattlerPartyState(battler)->transformZeroToHero)
+            if (!gBattleMons[battler].volatiles.transformed
+                && !GetBattlerPartyState(battler)->transformZeroToHero
+                && (GetMonData(GetBattlerMon(battler), MON_DATA_SPECIES) == SPECIES_PALAFIN_HERO
+                    || GetBattlerPartyState(battler)->zeroToHeroTriggered))
             {
-                GetBattlerPartyState(battler)->transformZeroToHero = TRUE;
-                BattleScriptCall(BattleScript_ZeroToHeroActivates);
-                effect++;
+                        GetBattlerPartyState(battler)->transformZeroToHero = TRUE;
+                        BattleScriptCall(BattleScript_ZeroToHeroActivates);
+                        effect++;
             }
-            break;
+        break;
         case ABILITY_EMBODY_ASPECT_TEAL_MASK:
         case ABILITY_EMBODY_ASPECT_HEARTHFLAME_MASK:
         case ABILITY_EMBODY_ASPECT_WELLSPRING_MASK:
@@ -8852,7 +8854,7 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
     enum Ability oldAbility = gBattleMons[battler].ability;
 
     if (!CanBattlerFormChange(battler, method))
-        return FALSE;
+    return FALSE;
 
     enum Species currentSpecies = GetMonData(mon, MON_DATA_SPECIES);
     enum Species targetSpecies = GetBattleFormChangeTargetSpecies(battler, method, ability);
@@ -9647,6 +9649,167 @@ bool32 CanTargetBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef, en
     return TRUE;
 }
 
+// Pokemon Entropy: Universal Zero to Hero.
+// Determines the additional base stat budget using the
+// Pokemon's current form's unmodified base stat total.
+static u32 GetZeroToHeroStatBudget(u32 bst)
+
+{
+    static const struct
+    {
+        u16 bst;
+        u16 bonus;
+    } scalingTable[] =
+    {
+        {300, 193},
+        {350, 165},
+        {400, 135},
+        {450, 105},
+        {500, 75},
+        {550, 50},
+        {600, 30},
+        {650, 20},
+        {700, 15},
+        {750, 10},
+    };
+
+    if (bst <= scalingTable[0].bst)
+        return scalingTable[0].bonus;
+
+    for (u32 i = 1; i < ARRAY_COUNT(scalingTable); i++)
+    {
+        if (bst <= scalingTable[i].bst)
+        {
+            u32 lowerBST = scalingTable[i - 1].bst;
+            u32 upperBST = scalingTable[i].bst;
+            u32 lowerBonus = scalingTable[i - 1].bonus;
+            u32 upperBonus = scalingTable[i].bonus;
+            u32 range = upperBST - lowerBST;
+
+            return lowerBonus
+                - ((bst - lowerBST)
+                * (lowerBonus - upperBonus)
+                + range / 2) / range;
+        }
+    }
+
+    return 10;
+}
+
+// Distributes the heroic stat budget using Palafin's
+// original Zero to Hero stat increase ratios.
+static void GetZeroToHeroStatBonuses(u32 bst, u32 bonuses[NUM_STATS])
+
+{
+    static const u8 weights[NUM_STATS] =
+    {
+        [STAT_HP] = 0,
+        [STAT_ATK] = 90,
+        [STAT_DEF] = 25,
+        [STAT_SPEED] = 0,
+        [STAT_SPATK] = 53,
+        [STAT_SPDEF] = 25,
+    };
+
+    u32 budget = GetZeroToHeroStatBudget(bst);
+    u32 remainders[NUM_STATS];
+    u32 allocated = 0;
+
+    for (u32 i = 0; i < NUM_STATS; i++)
+    {
+        u32 weightedBonus = budget * weights[i];
+
+        bonuses[i] = weightedBonus / 193;
+        remainders[i] = weightedBonus % 193;
+
+        allocated += bonuses[i];
+    }
+
+    // Assign remaining points to the stats with the
+    // largest fractional remainders.
+    while (allocated < budget)
+    {
+        u32 bestStat = STAT_ATK;
+
+        for (u32 i = 0; i < NUM_STATS; i++)
+        {
+            if (remainders[i] > remainders[bestStat])
+                bestStat = i;
+        }
+
+        bonuses[bestStat]++;
+        remainders[bestStat] = 0;
+        allocated++;
+    }
+}
+
+// Calculates a battle stat using a temporary base stat bonus.
+// Does not modify permanent Pokemon data.
+static u32 CalculateHeroicStat(struct Pokemon *mon, enum Stat stat, u32 bonus)
+
+{
+    enum Species species = GetMonData(mon, MON_DATA_SPECIES);
+    u32 baseStat = GetSpeciesBaseStat(species, stat) + bonus;
+    u32 level = GetMonData(mon, MON_DATA_LEVEL);
+    u32 iv = GetMonData(mon, MON_DATA_HP_IV + stat);
+    u32 ev = GetMonData(mon, MON_DATA_HP_EV + stat);
+    u8 nature = GetMonData(mon, MON_DATA_HIDDEN_NATURE);
+
+    if (GetMonData(mon, MON_DATA_HYPER_TRAINED_HP + stat))
+        iv = MAX_PER_STAT_IVS;
+
+    u32 value = ((2 * baseStat + iv + ev / 4) * level) / 100 + 5;
+
+    value = ModifyStatByNature(nature, value, stat);
+
+    if (B_FRIENDSHIP_BOOST == TRUE)
+    {
+        u32 friendship = GetMonData(mon, MON_DATA_FRIENDSHIP);
+        value += (value * 10 * friendship) / (MAX_FRIENDSHIP * 100);
+    }
+
+    return value;
+}
+
+// Applies universal Zero to Hero bonuses to active battle
+// data without modifying the underlying party Pokemon.
+void ApplyZeroToHeroStats(enum BattlerId battler)
+
+{
+    struct Pokemon *mon = GetBattlerMon(battler);
+    enum Species species = gBattleMons[battler].species;
+    u32 bonuses[NUM_STATS];
+
+    if (gBattleMons[battler].ability != ABILITY_ZERO_TO_HERO)
+        return;
+
+    if (!GetBattlerPartyState(battler)->zeroToHeroTriggered)
+        return;
+
+    // Native Palafin uses its existing form-change mechanics.
+    if (species == SPECIES_PALAFIN
+     || species == SPECIES_PALAFIN_HERO)
+        return;
+
+    if (gBattleMons[battler].volatiles.transformed)
+        return;
+
+    GetZeroToHeroStatBonuses(
+        GetSpeciesBaseStatTotal(species), bonuses);
+
+    gBattleMons[battler].attack =
+        CalculateHeroicStat(mon, STAT_ATK, bonuses[STAT_ATK]);
+
+    gBattleMons[battler].defense =
+        CalculateHeroicStat(mon, STAT_DEF, bonuses[STAT_DEF]);
+
+    gBattleMons[battler].spAttack =
+        CalculateHeroicStat(mon, STAT_SPATK, bonuses[STAT_SPATK]);
+
+    gBattleMons[battler].spDefense =
+        CalculateHeroicStat(mon, STAT_SPDEF, bonuses[STAT_SPDEF]);
+}
+
 void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon *mon, bool32 updateSpeedStat)
 {
     gBattleMons[battler].level = GetMonData(mon, MON_DATA_LEVEL);
@@ -9658,6 +9821,8 @@ void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon 
         gBattleMons[battler].speed = GetMonData(mon, MON_DATA_SPEED);
     gBattleMons[battler].spAttack = GetMonData(mon, MON_DATA_SPATK);
     gBattleMons[battler].spDefense = GetMonData(mon, MON_DATA_SPDEF);
+
+    ApplyZeroToHeroStats(battler);
 }
 
 void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *mon)
@@ -9703,11 +9868,20 @@ void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDy
             }
         }
     }
+    // Update the ability before recalculating heroic battle stats.
+    CopyMonAbilityAndTypesToBattleMon(battler, mon);
+
+    // Losing Zero to Hero removes its transformation state.
+    if (gBattleMons[battler].ability != ABILITY_ZERO_TO_HERO)
+    {
+        GetBattlerPartyState(battler)->zeroToHeroTriggered = FALSE;
+        GetBattlerPartyState(battler)->transformZeroToHero = FALSE;
+    }
+
     if (gBattleMons[battler].volatiles.speedSwapped && GetConfig(B_MEGA_EVO_SPEED_SWAP) >= GEN_CHAMPIONS)
         CopyMonLevelAndBaseStatsToBattleMon(battler, mon, FALSE);
     else
         CopyMonLevelAndBaseStatsToBattleMon(battler, mon, TRUE);
-    CopyMonAbilityAndTypesToBattleMon(battler, mon);
 }
 
 u32 GetBattlerGender(enum BattlerId battler)

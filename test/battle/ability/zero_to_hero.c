@@ -197,3 +197,595 @@ SINGLE_BATTLE_TEST("Zero to Hero cannot be copied by Trace")
         }
     }
 }
+
+// Pokemon Entropy: Universal Zero to Hero tests.
+
+SINGLE_BATTLE_TEST("Zero to Hero activates on a non-native Pokemon")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Level(50);
+            Nature(NATURE_HARDY);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        SWITCH_OUT_MESSAGE("Duskull");
+        SEND_IN_MESSAGE("Wobbuffet");
+        SWITCH_OUT_MESSAGE("Wobbuffet");
+        SEND_IN_MESSAGE("Duskull");
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero grants correct heroic stats to Duskull")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->maxHP, 95);
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+
+        EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_DEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPATK], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPDEF], DEFAULT_STAT_STAGE);
+        EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not boost stats before switching")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } SCENE {
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->maxHP, 95);
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not stack after repeated switching")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->maxHP, 95);
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero preserves permanent party stats")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+    } THEN {
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_SPECIES),
+                  SPECIES_DUSKULL);
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_MAX_HP), 95);
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_ATK), 60);
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_DEF), 110);
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_SPATK), 50);
+        EXPECT_EQ(GetMonData(&PLAYER_PARTY[0], MON_DATA_SPDEF), 110);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero scales bonuses according to species BST")
+{
+    enum Species species;
+    u32 atkBonus, defBonus, spAtkBonus, spDefBonus;
+
+    PARAMETRIZE {
+        species = SPECIES_DUSKULL;
+        atkBonus = 90;
+        defBonus = 25;
+        spAtkBonus = 53;
+        spDefBonus = 25;
+    }
+    PARAMETRIZE {
+        species = SPECIES_PIKACHU;
+        atkBonus = 85;
+        defBonus = 24;
+        spAtkBonus = 50;
+        spDefBonus = 23;
+    }
+    PARAMETRIZE {
+        species = SPECIES_DUSCLOPS;
+        atkBonus = 48;
+        defBonus = 13;
+        spAtkBonus = 28;
+        spDefBonus = 13;
+    }
+    PARAMETRIZE {
+        species = SPECIES_ALAKAZAM;
+        atkBonus = 35;
+        defBonus = 10;
+        spAtkBonus = 20;
+        spDefBonus = 10;
+    }
+    PARAMETRIZE {
+        species = SPECIES_CHARIZARD;
+        atkBonus = 27;
+        defBonus = 8;
+        spAtkBonus = 16;
+        spDefBonus = 7;
+    }
+    PARAMETRIZE {
+        species = SPECIES_GARCHOMP;
+        atkBonus = 14;
+        defBonus = 4;
+        spAtkBonus = 8;
+        spDefBonus = 4;
+    }
+    PARAMETRIZE {
+        species = SPECIES_ARCEUS;
+        atkBonus = 6;
+        defBonus = 2;
+        spAtkBonus = 3;
+        spDefBonus = 2;
+    }
+
+    GIVEN {
+        PLAYER(species) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+    } THEN {
+        EXPECT_EQ(player->species, species);
+
+        EXPECT_EQ(player->attack,
+            GetMonData(&PLAYER_PARTY[0], MON_DATA_ATK)
+            + atkBonus);
+
+        EXPECT_EQ(player->defense,
+            GetMonData(&PLAYER_PARTY[0], MON_DATA_DEF)
+            + defBonus);
+
+        EXPECT_EQ(player->spAttack,
+            GetMonData(&PLAYER_PARTY[0], MON_DATA_SPATK)
+            + spAtkBonus);
+
+        EXPECT_EQ(player->spDefense,
+            GetMonData(&PLAYER_PARTY[0], MON_DATA_SPDEF)
+            + spDefBonus);
+
+        EXPECT_EQ(player->maxHP,
+            GetMonData(&PLAYER_PARTY[0], MON_DATA_MAX_HP));
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not modify Speed")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Level(50);
+            Speed(45);
+        }
+        PLAYER(SPECIES_WOBBUFFET) {
+            Speed(30);
+        }
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Speed(20);
+        }
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+    } THEN {
+        EXPECT_EQ(player->speed, 45);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero grants heroic stats to non-native opponents")
+{
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(opponent, 1); }
+        TURN { SWITCH(opponent, 0); }
+    } SCENE {
+        ABILITY_POPUP(opponent, ABILITY_ZERO_TO_HERO);
+    } THEN {
+        EXPECT_EQ(opponent->species, SPECIES_DUSKULL);
+        EXPECT_EQ(opponent->maxHP, 95);
+        EXPECT_EQ(opponent->attack, 150);
+        EXPECT_EQ(opponent->defense, 135);
+        EXPECT_EQ(opponent->spAttack, 103);
+        EXPECT_EQ(opponent->spDefense, 135);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero tracks activation independently for each Pokemon")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { SWITCH(player, 1); }
+    } SCENE {
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates on non-native Pokemon using U-turn")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_U_TURN); SEND_OUT(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when U-turn is blocked")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN {
+            MOVE(opponent, MOVE_PROTECT);
+            MOVE(player, MOVE_U_TURN);
+        }
+    } SCENE {
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+        EXPECT(!GetBattlerPartyState(GetBattlerAtPosition(B_POSITION_PLAYER_LEFT))->zeroToHeroTriggered);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate without an available replacement")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_U_TURN); }
+    } SCENE {
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->attack, 60);
+        EXPECT_EQ(player->defense, 110);
+        EXPECT_EQ(player->spAttack, 50);
+        EXPECT_EQ(player->spDefense, 110);
+        EXPECT(!GetBattlerPartyState(GetBattlerAtPosition(B_POSITION_PLAYER_LEFT))->zeroToHeroTriggered);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero native Palafin activates after Roar")
+{
+    GIVEN {
+        PLAYER(SPECIES_PALAFIN_ZERO) {
+            Ability(ABILITY_ZERO_TO_HERO);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_ROAR); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        MESSAGE("Wobbuffet was dragged out!");
+        SEND_IN_MESSAGE("Palafin");
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Palafin underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_PALAFIN_HERO);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates on non-native Pokemon after Roar")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_ROAR); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        MESSAGE("Wobbuffet was dragged out!");
+        SEND_IN_MESSAGE("Duskull");
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT_EQ(player->maxHP, 95);
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero activates when switching Pokemon survives Pursuit")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Nature(NATURE_HARDY);
+            HPIV(31);
+            AttackIV(31);
+            DefenseIV(31);
+            SpAttackIV(31);
+            SpDefenseIV(31);
+            SpeedIV(31);
+            Level(50);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET) {
+            Level(5);
+        }
+    } WHEN {
+        TURN {
+            SWITCH(player, 1);
+            MOVE(opponent, MOVE_PURSUIT);
+        }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_PURSUIT, opponent);
+        ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+        MESSAGE("Duskull underwent a heroic transformation!");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_DUSKULL);
+        EXPECT(player->hp > 0);
+        EXPECT_EQ(player->attack, 150);
+        EXPECT_EQ(player->defense, 135);
+        EXPECT_EQ(player->spAttack, 103);
+        EXPECT_EQ(player->spDefense, 135);
+    }
+}
+
+SINGLE_BATTLE_TEST("Zero to Hero does not activate when Pursuit prevents switching")
+{
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) {
+            Ability(ABILITY_ZERO_TO_HERO);
+            Level(50);
+            HP(1);
+        }
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN {
+            SWITCH(player, 1);
+            MOVE(opponent, MOVE_PURSUIT);
+            SEND_OUT(player, 1);
+        }
+    } SCENE {
+        SWITCH_OUT_MESSAGE("Duskull");
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_PURSUIT, opponent);
+        HP_BAR(player);
+        MESSAGE("Duskull fainted!");
+        NONE_OF {
+            ABILITY_POPUP(player, ABILITY_ZERO_TO_HERO);
+            MESSAGE("Duskull underwent a heroic transformation!");
+        }
+        SEND_IN_MESSAGE("Wobbuffet");
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_WOBBUFFET);
+        EXPECT(!gBattleStruct->partyState[B_TRAINER_PLAYER][0].zeroToHeroTriggered);
+    }
+}
