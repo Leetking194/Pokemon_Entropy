@@ -3436,7 +3436,11 @@ static void HandleSetEffectAverageStats(struct BattleCalcValues *cv, struct SetE
     enum StringID effectString = STRINGID_EMPTYSTRING3;
 
     if (sf.def && sf.spdef)
+    {
+        gBattleStruct->battlerState[cv->battlerAtk].guardSplit = TRUE;
+        gBattleStruct->battlerState[se->effectBattler].guardSplit = TRUE;
         effectString = STRINGID_SHAREDITSGUARD;
+    }
     else if (sf.atk && sf.spatk)
         effectString = STRINGID_SHAREDITSPOWER;
 

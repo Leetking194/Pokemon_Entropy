@@ -449,6 +449,8 @@ extern const u8 BattleScript_HospitalityActivates[];
 extern const u8 BattleScript_ToxicDebrisActivates[];
 extern const u8 BattleScript_EarthEaterActivates[];
 extern const u8 BattleScript_MimicryActivates[];
+extern const u8 BattleScript_IceFaceBreak[];
+extern const u8 BattleScript_IceFaceRestore[];
 extern const u8 BattleScript_IceFaceNullsDamage[];
 extern const u8 BattleScript_BattlerFormChangeWithString[];
 extern const u8 BattleScript_DampPreventsAftermath[];

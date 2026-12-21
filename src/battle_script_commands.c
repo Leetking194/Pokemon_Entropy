@@ -2491,6 +2491,14 @@ static void Cmd_tryselfconfusiondmgformchange(void)
         return;
     }
 
+    if (gBattleMons[gBattlerAttacker].species != SPECIES_EISCUE_ICE
+     && HasIntactIceFace(gBattlerAttacker, ability, gBattlerPartyIndexes[gBattlerAttacker]))
+    {
+        BattleScriptPush(BattleScript_MoveEnd);
+        gBattlescriptCurrInstr = BreakIceFace(gBattlerAttacker);
+        return;
+    }
+
     if (TryBattleFormChange(gBattlerAttacker, FORM_CHANGE_BATTLE_HIT_BY_CONFUSION_SELF_DMG, ability))
     {
         gBattleScripting.battler = gBattlerAbility = gBattlerAttacker;
@@ -2835,8 +2843,9 @@ static void Cmd_switchindataupdate(void)
 
     SwitchInClearSetData(battler, &oldData.volatiles);
 
-        // Pokemon Entropy: Restore battle-only heroic stats.
-        ApplyZeroToHeroStats(battler);
+    // Restore battle-only stats after Baton Pass has transferred Power Trick.
+    ApplyZeroToHeroStats(battler);
+    ApplyIceFaceStats(battler, GetBattlerMon(battler), FALSE);
 
     if (HasAnyBattleFlags(BATTLE_TYPE_PALACE)
         && gBattleMons[battler].maxHP / 2 >= gBattleMons[battler].hp
@@ -5452,13 +5461,8 @@ bool32 DoesDisguiseBlockMove(enum BattlerId battler, enum Move move)
 
 bool32 DoesIceFaceBlockMove(enum BattlerId battler, enum Move move)
 {
-    if (gBattleMons[battler].species != SPECIES_EISCUE_ICE
-     || gBattleMons[battler].volatiles.transformed
-     || !IsBattleMovePhysical(move)
-     || !IsAbilityAndRecord(battler, GetBattlerAbility(battler), ABILITY_ICE_FACE))
-        return FALSE;
-    else
-        return TRUE;
+    return IsBattleMovePhysical(move)
+        && HasIntactIceFace(battler, GetBattlerAbility(battler), gBattlerPartyIndexes[battler]);
 }
 
 static void Cmd_tryrecycleitem(void)
@@ -7335,9 +7339,14 @@ void BS_TryRevertWeatherForm(void)
 {
     NATIVE_ARGS();
     enum BattlerId battler = gBattlersBySpeed[gBattlerOrderIndex];
+    // Faint and ability cleanup can revisit weather without starting a new storm.
+    bool32 noice = gBattleMons[battler].species == SPECIES_EISCUE_NOICE;
     if (IsBattlerAlive(battler)
+        && !(noice && gBattleMons[battler].volatiles.weatherAbilityDone)
         && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_WEATHER, GetBattlerAbility(battler)))
     {
+        if (noice)
+            gBattleMons[battler].volatiles.weatherAbilityDone = TRUE;
         gBattleScripting.battler = battler;
         BattleScriptPush(cmd->nextInstr);
         gBattlescriptCurrInstr = BattleScript_TargetFormChangeWithStringNoPopup;

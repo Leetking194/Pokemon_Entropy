@@ -164,6 +164,7 @@ bool32 IsConsideringZMove(enum BattlerId battlerAtk, enum BattlerId battlerDef, 
 bool32 ShouldUseZMove(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move chosenMove);
 void SetAIUsingGimmick(enum BattlerId battler, enum AIConsiderGimmick use);
 void DecideTerastal(enum BattlerId battler);
+bool32 AI_IceFaceBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move, enum Move baseMove, bool32 entering);
 bool32 AI_DisguiseBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move);
 bool32 CanEndureHit(enum BattlerId battler, enum BattlerId battlerTarget, enum Move move);
 bool32 ShouldFinalGambit(enum BattlerId battlerAtk, enum BattlerId battlerDef, bool32 aiIsFaster);

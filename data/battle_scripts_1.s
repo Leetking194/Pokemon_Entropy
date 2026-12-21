@@ -3663,6 +3663,18 @@ BattleScript_OwnTempoPreventsRet::
 	waitmessage B_WAIT_TIME_LONG
 	return
 
+BattleScript_IceFaceBreak::
+	call BattleScript_AbilityPopUp
+	printstring STRINGID_ICEFACEBROKE
+	waitmessage B_WAIT_TIME_LONG
+	return
+
+BattleScript_IceFaceRestore::
+	call BattleScript_AbilityPopUp
+	printstring STRINGID_ICEFACERESTORED
+	waitmessage B_WAIT_TIME_LONG
+	return
+
 BattleScript_IceFaceNullsDamage::
 	call BattleScript_BattlerFormChangeWithString
 	return
