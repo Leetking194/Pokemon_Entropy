@@ -137,7 +137,8 @@ struct SpecialStatus
     u8 protectMessagePrinted:1;
     u8 ateBerry:1;
     u8 disguiseBroke:1; // This strike, until move-end presentation.
-    u8 padding:3;
+    u8 iceFaceBroke:1; // Pending presentation for this target and strike.
+    u8 padding:2;
 
     u8 gemParam:7;
     u8 gemBoost:1;
@@ -554,7 +555,8 @@ struct BattlerState
     u16 isFirstTurn:2; // Starts at 2 on switch in and counts down during end turn
     u16 toxicChainActivates:1;
     u16 substituteBlocked:1;
-    u16 padding:6;
+    u16 guardSplit:1; // Preserve averaged defenses during virtual Ice Face changes.
+    u16 padding:5;
     // End of Word
 };
 
@@ -573,7 +575,7 @@ struct PartyState
     u32 isKnockedOff:1;
     u32 freezeTurns:2;
     u32 disguiseSpent:1; // Once per party member, even after revival or ability loss.
-    u32 padding:1;
+    u32 iceFaceBroken:1; // Non-native holders only, renewable by icy weather.
     enum Item usedHeldItem;
 };
 

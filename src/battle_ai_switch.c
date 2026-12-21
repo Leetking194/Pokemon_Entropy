@@ -80,6 +80,12 @@ static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum Par
     gAiThinkingStruct->saved[switchinBattler].saved = TRUE;
     SetBattlerAiData(switchinBattler, gAiLogicData);
     u32 switchinWeather = AI_GetSwitchinWeather(switchinBattler);
+    if (gAiLogicData->abilities[switchinBattler] == ABILITY_ICE_FACE && !(switchinWeather & B_WEATHER_ICY_ANY))
+    {
+        ApplyIceFaceStats(switchinBattler, mon, TRUE);
+        // SetBattlerAiData cached Speed before the virtual redistribution.
+        gAiLogicData->speedStats[switchinBattler] = GetBattlerTotalSpeedStat(switchinBattler, ABILITY_ICE_FACE, gAiLogicData->holdEffects[switchinBattler]);
+    }
     u32 switchinTerrain = AI_GetSwitchinTerrain(switchinBattler);
     SetBattlerVolatilesForSwitchin(switchinBattler, switchinWeather, switchinTerrain);
 
@@ -1931,6 +1937,9 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *co
     // The simulation has restored the outgoing party index by this point.
     bool32 disguise = damageTaken > 0 && AI_DisguiseBlocksMove(context->opposingBattler, battler, context->partyMonIndex, move);
 
+    bool32 iceFace = damageTaken > 0 && AI_IceFaceBlocksMove(context->opposingBattler, battler, context->partyMonIndex, move, move, TRUE);
+    bool32 shield = disguise || iceFace;
+
     if (disguise && startingHP <= GetDisguiseCost(maxHP))
         return 1;
 
@@ -1950,13 +1959,16 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *co
             weatherImpact = 0;
 
         // Take attack damage for the turn
-        bool32 absorbed = disguise && hitsToKO == 0;
+        bool32 absorbed = shield && hitsToKO == 0;
         bool32 atFullHP = currentHP == maxHP;
-        currentHP -= absorbed ? (s32)GetDisguiseCost(maxHP) : damageTaken;
+        if (!absorbed)
+            currentHP -= damageTaken;
+        else if (disguise)
+            currentHP -= GetDisguiseCost(maxHP);
 
         // One shot prevention effects
         if (!absorbed && damageTaken >= maxHP && atFullHP
-         && hitsToKO == (disguise ? 1 : 0)
+         && hitsToKO == (shield ? 1 : 0)
          && (heldItemEffect == HOLD_EFFECT_FOCUS_SASH || (!opponentCanBreakMold && GetConfig(B_STURDY) >= GEN_5 && ability == ABILITY_STURDY)))
             currentHP = 1;
 

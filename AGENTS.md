@@ -58,9 +58,10 @@ Record unexpected and known failures, compiler warnings, memory usage, and
 ROM size where relevant. Only report tests as passing after executing them
 successfully. Leave manual emulator testing to the project director.
 
-When testing against Roxanne, give at least one suitable party member a
-reliable multi-hit move to finish Nosepass through Sturdy. Reserve it for
-battle cleanup unless the controlled test calls for that move.
+During initial manual QA setup, give each test Pokémon a powerful, reliable
+multi-hit move whenever the controlled test leaves a move slot free. Reserve
+it for cleanup unless the test calls for it. Against Roxanne, use it to finish
+Nosepass through Sturdy. A dedicated cleanup Pokémon is optional.
 
 ## Assignment completion reports
 

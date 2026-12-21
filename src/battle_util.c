@@ -2906,6 +2906,9 @@ static bool32 TryDancer(void)
     return FALSE;
 }
 
+static bool32 UsesVirtualIceFace(enum Species species);
+static const u8 *UpdateVirtualIceFace(enum BattlerId battler, bool32 broken);
+
 u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum Ability ability, enum Move move, bool32 shouldAbilityTrigger)
 {
     u32 effect = 0;
@@ -4346,6 +4349,13 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         }
         break;
     case ABILITYEFFECT_FORM_CHANGE_ON_HIT:
+        if (gSpecialStatuses[battler].iceFaceBroke)
+        {
+            gSpecialStatuses[battler].iceFaceBroke = FALSE;
+            BattleScriptCall(BreakIceFace(battler));
+            effect++;
+            break;
+        }
         if (gSpecialStatuses[battler].disguiseBroke)
         {
             gSpecialStatuses[battler].disguiseBroke = FALSE;
@@ -4742,9 +4752,25 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         gLastUsedAbility = GetBattlerAbility(battler);
         switch (gLastUsedAbility)
         {
+        case ABILITY_ICE_FACE:
+            if (UsesVirtualIceFace(gBattleMons[battler].species))
+            {
+                if (!gBattleMons[battler].volatiles.transformed && !gBattleMons[battler].volatiles.weatherAbilityDone
+                 && (GetWeather() & B_WEATHER_ICY_ANY))
+                {
+                    // Count entry/weather start even if the face is still intact.
+                    gBattleMons[battler].volatiles.weatherAbilityDone = TRUE;
+                    if (GetBattlerPartyState(battler)->iceFaceBroken)
+                    {
+                        BattleScriptCall(UpdateVirtualIceFace(battler, FALSE));
+                        effect++;
+                    }
+                }
+                break;
+            }
+            [[fallthrough]];
         case ABILITY_FORECAST:
         case ABILITY_FLOWER_GIFT:
-        case ABILITY_ICE_FACE:
         {
             u32 weather = GetWeather();
             bool32 battlerWeatherAffected = IsBattlerWeatherAffected(GetBattlerHoldEffect(battler), weather, gBattleWeather);
@@ -8898,6 +8924,10 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         if (GetConfig(B_AUTOTOMIZE_FORM_CHANGE) >= GEN_6)
             gBattleMons[battler].volatiles.autotomizeCount = 0;
         RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX);
+        // Acquiring the ability mid-storm is not a fresh weather event.
+        if (oldAbility != ABILITY_ICE_FACE && gBattleMons[battler].ability == ABILITY_ICE_FACE
+         && (GetWeather() & B_WEATHER_ICY_ANY))
+            gBattleMons[battler].volatiles.weatherAbilityDone = TRUE;
         UpdateTruantToggleForAbilityChange(battler, oldAbility);
         return TRUE;
     }
@@ -9755,11 +9785,8 @@ static void GetZeroToHeroStatBonuses(u32 bst, u32 bonuses[NUM_STATS])
 
 // Calculates a battle stat using a temporary base stat bonus.
 // Does not modify permanent Pokemon data.
-static u32 CalculateHeroicStat(struct Pokemon *mon, enum Stat stat, u32 bonus)
-
+static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 baseStat)
 {
-    enum Species species = GetMonData(mon, MON_DATA_SPECIES);
-    u32 baseStat = GetSpeciesBaseStat(species, stat) + bonus;
     u32 level = GetMonData(mon, MON_DATA_LEVEL);
     u32 iv = GetMonData(mon, MON_DATA_HP_IV + stat);
     u32 ev = GetMonData(mon, MON_DATA_HP_EV + stat);
@@ -9779,6 +9806,81 @@ static u32 CalculateHeroicStat(struct Pokemon *mon, enum Stat stat, u32 bonus)
     }
 
     return value;
+}
+
+static u32 CalculateHeroicStat(struct Pokemon *mon, enum Stat stat, u32 bonus)
+{
+    return CalculateBattleStatFromBase(mon, stat, GetSpeciesBaseStat(GetMonData(mon, MON_DATA_SPECIES), stat) + bonus);
+}
+
+static bool32 UsesVirtualIceFace(enum Species species)
+{
+    return species != SPECIES_EISCUE_ICE && species != SPECIES_EISCUE_NOICE;
+}
+
+bool32 HasIntactIceFace(enum BattlerId battler, enum Ability ability, enum PartySlot slot)
+{
+    if (ability != ABILITY_ICE_FACE || gBattleMons[battler].volatiles.transformed || slot >= PARTY_SIZE)
+        return FALSE;
+
+    enum Species species = gBattleMons[battler].species;
+    if (!UsesVirtualIceFace(species))
+        return species == SPECIES_EISCUE_ICE;
+    return !gBattleStruct->partyState[GetBattlerTrainer(battler)][slot].iceFaceBroken;
+}
+
+// A fresh stat copy is already intact. On a live break/repair, respect
+// independent replacements and the current location of the Defense stat.
+static void SetIceFaceStats(enum BattlerId battler, struct Pokemon *mon, bool32 broken, bool32 freshCopy)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (bp->ability != ABILITY_ICE_FACE || bp->volatiles.transformed || !UsesVirtualIceFace(bp->species))
+        return;
+
+    u32 def = GetSpeciesBaseStat(bp->species, STAT_DEF);
+    u32 spDef = GetSpeciesBaseStat(bp->species, STAT_SPDEF);
+    u32 speed = GetSpeciesBaseStat(bp->species, STAT_SPEED);
+    if (broken)
+    {
+        u32 defLoss = min(40, min(def - 1, (4 * def + 5) / 11));
+        u32 spDefLoss = min(40, min(spDef - 1, (4 * spDef + 4) / 9));
+        def -= defLoss;
+        spDef -= spDefLoss;
+        speed += defLoss + spDefLoss;
+    }
+
+    if (freshCopy || !gBattleStruct->battlerState[battler].guardSplit)
+    {
+        u32 defense = CalculateBattleStatFromBase(mon, STAT_DEF, def);
+        if (!freshCopy && bp->volatiles.powerTrick)
+            bp->attack = defense;
+        else
+            bp->defense = defense;
+        bp->spDefense = CalculateBattleStatFromBase(mon, STAT_SPDEF, spDef);
+    }
+    if (!bp->volatiles.speedSwapped)
+        bp->speed = CalculateBattleStatFromBase(mon, STAT_SPEED, speed);
+}
+
+// Switch simulation installs the candidate party index until its stats are ready.
+void ApplyIceFaceStats(enum BattlerId battler, struct Pokemon *mon, bool32 freshCopy)
+{
+    if (gBattleMons[battler].ability == ABILITY_ICE_FACE && GetBattlerPartyState(battler)->iceFaceBroken)
+        SetIceFaceStats(battler, mon, TRUE, freshCopy);
+}
+
+static const u8 *UpdateVirtualIceFace(enum BattlerId battler, bool32 broken)
+{
+    GetBattlerPartyState(battler)->iceFaceBroken = broken;
+    SetIceFaceStats(battler, GetBattlerMon(battler), broken, FALSE);
+    gBattleScripting.battler = gBattlerAbility = battler;
+    gBattleScripting.abilityPopupOverwrite = ABILITY_ICE_FACE;
+    return broken ? BattleScript_IceFaceBreak : BattleScript_IceFaceRestore;
+}
+
+const u8 *BreakIceFace(enum BattlerId battler)
+{
+    return UpdateVirtualIceFace(battler, TRUE);
 }
 
 // Applies universal Zero to Hero bonuses to active battle
@@ -9833,6 +9935,9 @@ void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon 
     gBattleMons[battler].spDefense = GetMonData(mon, MON_DATA_SPDEF);
 
     ApplyZeroToHeroStats(battler);
+    // This engine refresh replaced any Guard Split values.
+    gBattleStruct->battlerState[battler].guardSplit = FALSE;
+    ApplyIceFaceStats(battler, mon, TRUE);
 }
 
 void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *mon)
@@ -10340,6 +10445,7 @@ void ClearDamageCalcResults(void)
         gSpecialStatuses[battler].criticalHit = FALSE;
         gSpecialStatuses[battler].damagedByAttack = FALSE;
         gSpecialStatuses[battler].disguiseBroke = FALSE;
+        gSpecialStatuses[battler].iceFaceBroke = FALSE;
         gBattleStruct->battlerState[battler].substituteBlocked = FALSE;
         gSpecialStatuses[battler].resultMessagePrinted = FALSE;
         gSpecialStatuses[battler].critMessagePrinted = FALSE;

@@ -2963,13 +2963,11 @@ static enum CancelerResult CancelerMoveAnimation(struct BattleCalcValues *cv)
 
 static inline bool32 DoesBattlerNegateDamage(enum BattlerId battler, enum Ability ability, enum Move move)
 {
-    enum Species species = gBattleMons[battler].species;
-
     if (gBattleMons[battler].volatiles.transformed)
         return FALSE;
     if (HasIntactDisguise(battler, ability, gBattlerPartyIndexes[battler]))
         return TRUE;
-    if (ability == ABILITY_ICE_FACE && species == SPECIES_EISCUE_ICE && IsBattleMovePhysical(move))
+    if (IsBattleMovePhysical(move) && HasIntactIceFace(battler, ability, gBattlerPartyIndexes[battler]))
         return TRUE;
 
     return FALSE;
@@ -3148,15 +3146,22 @@ static bool32 TryMoveDamageUpdate(struct BattleCalcValues *cv)
         }
         return FALSE;
     }
-    else if (DoesDisguiseBlockMove(cv->battlerDef, cv->move) || DoesIceFaceBlockMove(cv->battlerDef, cv->move))
+
+    bool32 iceFace = DoesIceFaceBlockMove(cv->battlerDef, cv->move);
+    if (iceFace || DoesDisguiseBlockMove(cv->battlerDef, cv->move))
     {
         // Damage deals typeless 0 HP.
         gBattleStruct->moveResultFlags[cv->battlerDef] &= ~(MOVE_RESULT_HIGH_EFFECTIVENESS | MOVE_RESULT_LOW_EFFECTIVENESS);
         gBattleStruct->moveDamage[cv->battlerDef] = 0;
         if (cv->moveEffect == EFFECT_OHKO)
             gProtectStructs[cv->battlerDef].survivedOHKO = TRUE;
-        if (DoesIceFaceBlockMove(cv->battlerDef, cv->move))
+        if (iceFace)
+        {
             gProtectStructs[cv->battlerDef].assuranceDoubled = TRUE;
+            // Eiscue still consumes its face via the native form table.
+            if (gBattleMons[cv->battlerDef].species != SPECIES_EISCUE_ICE)
+                gSpecialStatuses[cv->battlerDef].iceFaceBroke = TRUE;
+        }
         else
         {
             // Spend at the actual hit, after Substitute. Preserve the hit

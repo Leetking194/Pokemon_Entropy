@@ -1480,12 +1480,8 @@ static bool32 DragonDartsHitsBothTargets(u32 battlerAtk, u32 battlerDef, u32 mov
 // Only credit a shield for an entire attack when no later strike can land.
 // Use simulated abilities and items. The live bypass/substitute helpers
 // record ability knowledge and must not be used to evaluate predictions.
-bool32 AI_DisguiseBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move)
+static bool32 CanShieldStopEntireMove(enum BattlerId attacker, enum BattlerId target, enum Move move)
 {
-    if (move == MOVE_NONE || IsBattleMoveStatus(move)
-     || !HasIntactDisguise(target, gAiLogicData->abilities[target], slot))
-        return FALSE;
-
     enum Ability ability = gAiLogicData->abilities[attacker];
     if (gAiLogicData->holdEffects[target] != HOLD_EFFECT_ABILITY_SHIELD
      && (MoveIgnoresTargetAbility(move) || HasMoldBreakerEffect(attacker, ability, move)))
@@ -1507,8 +1503,60 @@ bool32 AI_DisguiseBlocksMove(enum BattlerId attacker, enum BattlerId target, enu
     return TRUE;
 }
 
+bool32 AI_DisguiseBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move)
+{
+    if (move == MOVE_NONE || IsBattleMoveStatus(move)
+     || !HasIntactDisguise(target, gAiLogicData->abilities[target], slot))
+        return FALSE;
+
+    return CanShieldStopEntireMove(attacker, target, move);
+}
+
+// Evaluate a candidate move without changing the global dynamic category
+// (SetDynamicMoveCategory can also draw RNG). Z moves inherit the base move.
+static bool32 IsPhysicalIceFaceThreat(enum BattlerId attacker, enum BattlerId target, enum Move move)
+{
+    if (move == MOVE_NONE || GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS)
+        return FALSE;
+
+    switch (GetMoveEffect(move))
+    {
+    case EFFECT_PHOTON_GEYSER:
+        return GetCategoryBasedOnStats(attacker) == DAMAGE_CATEGORY_PHYSICAL;
+    case EFFECT_SHELL_SIDE_ARM:
+        return gBattleStruct->shellSideArmCategory[attacker][target] == DAMAGE_CATEGORY_PHYSICAL;
+    case EFFECT_TERA_STARSTORM:
+        if (gBattleMons[attacker].species != SPECIES_TERAPAGOS_STELLAR)
+            break;
+        [[fallthrough]];
+    case EFFECT_TERA_BLAST:
+        if (GetActiveGimmick(attacker) == GIMMICK_TERA)
+            return GetCategoryBasedOnStats(attacker) == DAMAGE_CATEGORY_PHYSICAL;
+        break;
+    default:
+        break;
+    }
+    if (B_PHYSICAL_SPECIAL_SPLIT < GEN_4)
+        return gTypesInfo[GetMoveType(move)].damageCategory == DAMAGE_CATEGORY_PHYSICAL;
+    return GetMoveCategory(move) == DAMAGE_CATEGORY_PHYSICAL;
+}
+
+bool32 AI_IceFaceBlocksMove(enum BattlerId attacker, enum BattlerId target, enum PartySlot slot, enum Move move, enum Move baseMove, bool32 entering)
+{
+    enum Ability ability = gAiLogicData->abilities[target];
+    if (ability != ABILITY_ICE_FACE || gBattleMons[target].volatiles.transformed)
+        return FALSE;
+    if (!HasIntactIceFace(target, ability, slot) && !(entering && (AI_GetSwitchinWeather(target) & B_WEATHER_ICY_ANY)))
+        return FALSE;
+
+    return IsPhysicalIceFaceThreat(attacker, target, baseMove)
+        && CanShieldStopEntireMove(attacker, target, move);
+}
+
 bool32 CanEndureHit(enum BattlerId battler, enum BattlerId battlerTarget, enum Move move)
 {
+    if (AI_IceFaceBlocksMove(battler, battlerTarget, gBattlerPartyIndexes[battlerTarget], move, move, FALSE))
+        return TRUE;
     if (AI_DisguiseBlocksMove(battler, battlerTarget, gBattlerPartyIndexes[battlerTarget], move))
         return gBattleMons[battlerTarget].hp > GetDisguiseCost(GetNonDynamaxMaxHP(battlerTarget));
 
@@ -1527,9 +1575,6 @@ bool32 CanEndureHit(enum BattlerId battler, enum BattlerId battlerTarget, enum M
     if (!DoesBattlerIgnoreAbilityChecks(battler, gAiLogicData->abilities[battler], move))
     {
         if (GetConfig(B_STURDY) >= GEN_5 && gAiLogicData->abilities[battlerTarget] == ABILITY_STURDY)
-            return TRUE;
-        if (gAiLogicData->abilities[battlerTarget] == ABILITY_ICE_FACE
-            && gBattleMons[battlerTarget].species == SPECIES_EISCUE_ICE && GetMoveCategory(move) == DAMAGE_CATEGORY_PHYSICAL)
             return TRUE;
     }
 
@@ -4978,11 +5023,12 @@ static enum AIScore IncreaseStatUpScoreInternal(enum BattlerId battlerAtk, enum 
 
 bool32 HasHPForDamagingSetup(enum BattlerId battlerAtk, enum BattlerId battlerDef, u32 hpThreshold)
 {
-    bool32 bestMoveIsPhysical = HasPhysicalBestMove(battlerDef, battlerAtk, AI_DEFENDING);
+    enum PartySlot slot = gBattlerPartyIndexes[battlerAtk];
 
     u32 bestDamage = GetBestDmgFromBattler(battlerDef, battlerAtk, AI_DEFENDING);
     bool32 safe = bestDamage < (hpThreshold * gBattleMons[battlerAtk].maxHP) / 100;
-    if (bestDamage && HasIntactDisguise(battlerAtk, gAiLogicData->abilities[battlerAtk], gBattlerPartyIndexes[battlerAtk]))
+    if (bestDamage && (HasIntactDisguise(battlerAtk, gAiLogicData->abilities[battlerAtk], slot)
+                    || HasIntactIceFace(battlerAtk, gAiLogicData->abilities[battlerAtk], slot)))
     {
         // Check tied threats, including fixed damage moves with zero power.
         enum Move *moves = GetMovesArray(battlerDef);
@@ -4996,21 +5042,12 @@ bool32 HasHPForDamagingSetup(enum BattlerId battlerAtk, enum BattlerId battlerDe
                 if (gBattleMons[battlerAtk].hp <= GetDisguiseCost(GetNonDynamaxMaxHP(battlerAtk)))
                     return FALSE;
             }
-            else if (!safe)
+            else if (!safe && !AI_IceFaceBlocksMove(battlerDef, battlerAtk, slot, moves[i], moves[i], FALSE))
                 return FALSE;
         }
         return TRUE;
     }
-    if (safe)
-        return TRUE;
-
-    if (bestMoveIsPhysical
-     && gAiLogicData->abilities[battlerAtk] == ABILITY_ICE_FACE
-     && gBattleMons[battlerAtk].species == SPECIES_EISCUE_ICE
-     && !IsMoldBreakerTypeAbility(battlerDef, gAiLogicData->abilities[battlerDef], MOVE_NONE)) // ice face will absorb the hit, safe to use setup
-        return TRUE;
-
-    return FALSE;
+    return safe;
 }
 
 enum AIScore IncreaseStatUpScore(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Stat stat, s32 stage)
@@ -5406,10 +5443,8 @@ bool32 ShouldUseZMove(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum
         if (AI_DisguiseBlocksMove(battlerAtk, battlerDef, gBattlerPartyIndexes[battlerDef], zMove)
          && gBattleMons[battlerDef].hp > GetDisguiseCost(GetNonDynamaxMaxHP(battlerDef)))
             return FALSE; // Don't waste a Z-Move busting disguise
-        if (gBattleMons[battlerDef].ability == ABILITY_ICE_FACE
-            && !MoveIgnoresTargetAbility(zMove)
-            && gBattleMons[battlerDef].species == SPECIES_EISCUE_ICE && IsBattleMovePhysical(chosenMove))
-            return FALSE; // Don't waste a Z-Move busting Ice Face
+        if (AI_IceFaceBlocksMove(battlerAtk, battlerDef, gBattlerPartyIndexes[battlerDef], zMove, chosenMove, FALSE))
+            return FALSE;
 
         dmg = AI_CalcDamageSaveBattlers(chosenMove, battlerAtk, battlerDef, &effectiveness, GIMMICK_NONE, GIMMICK_NONE);
 
