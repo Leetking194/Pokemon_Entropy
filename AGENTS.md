@@ -51,6 +51,7 @@ Run applicable commands from the repository root.
 | --- | --- |
 | Whitespace validation | `git diff --check` |
 | Targeted Zero to Hero tests | `make check -j12 TESTS="Zero to Hero"` |
+| Targeted Forecast tests | `make check -j12 TESTS="Forecast"` |
 | Full regression suite | `make check -j12` |
 | Production ROM build | `make -j12` |
 
@@ -62,6 +63,28 @@ During initial manual QA setup, give each test Pokémon a powerful, reliable
 multi-hit move whenever the controlled test leaves a move slot free. Reserve
 it for cleanup unless the test calls for it. Against Roxanne, use it to finish
 Nosepass through Sturdy. A dedicated cleanup Pokémon is optional.
+
+## Gimmick QA and A004 evidence
+
+A004 Forecast passed 45/45 targeted tests, full regression with zero unexpected
+failures and owner checks 190.1–190.9. See `docs/forecast.md` for coverage,
+measurement limits and the separate GIM-001 doubles preview issue.
+
+- Keep production gates and species assignments intact. Use a separate save
+  and label gameplay evidence by ROM. Forecast RC1 is production, QA1 changes
+  first ability slots only and QA2 also permits player Max activation outside
+  flagged battles and treats the Tera Orb as charged.
+- For authorized gimmick QA, read `~/projects/rom-builds/gimmick-qa-v1/README.txt`.
+  From the verified repository root run `python3 ~/projects/rom-builds/gimmick-qa-v1/build-gimmick-qa.py NEW_EXTERNAL_DIRECTORY SPECIES_NAME=ABILITY_NAME`.
+  Supply one pair per approved base form or omit pairs for just the gate changes.
+  Use a fresh directory. The builder copies tracked working files without Git.
+- Preserve the build output and offset checks. Run `sha256sum -c qa.gba.sha256`
+  in the output directory. Verify the exact overrides and unchanged alternate
+  forms. Never use a QA ROM as a production milestone.
+- Recheck key items, held items, form eligibility, selection priority and usage
+  restrictions each revision. Test Tera before adding the Dynamax Band when
+  Max takes priority. In doubles compare the ally's first preview with the
+  reopened menu and actual action. Record discrepancies separately.
 
 ## Assignment completion reports
 
@@ -88,7 +111,7 @@ The project director may approve or revise this roadmap.
 | --- | --- |
 | v0.0.1 | Development environment |
 | v0.0.2 | Baseline ROM and repository |
-| v0.1.0 | Universal Ability Update |
+| v0.1.0 | Comprehensive Ability Overhaul |
 | v0.2.0 | Independent seeded ability randomizer |
 | v0.3.0 | Universal move overhaul |
 | v0.4.0 | Move randomizer |

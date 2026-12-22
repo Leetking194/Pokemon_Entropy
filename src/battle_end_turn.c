@@ -1443,7 +1443,8 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
         effect = TRUE;
     }
 
-    return effect;
+    // Item suppression (e.g. Magic Room) can end after the last move.
+    return effect || TryUpdateForecast(battler);
 }
 
 static bool32 HandleEndTurnEjectPack(struct BattleCalcValues *cv, enum BattlerId battler)

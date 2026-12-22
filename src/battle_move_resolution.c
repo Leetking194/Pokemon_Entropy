@@ -6039,6 +6039,12 @@ static bool32 ShouldSetStompingTantrumTimer(void)
 
 static enum MoveEndResult MoveEndClearBits(struct BattleCalcValues *cv)
 {
+    // Item transfers and overwrites can change effective weather without
+    // starting a storm. Each update is idempotent across script returns.
+    for (enum BattlerId i = 0; i < gBattlersCount; i++)
+        if (TryUpdateForecast(i))
+            return MOVEEND_RESULT_RUN_SCRIPT;
+
     // go to next Bouncer or original attacker if possible
     if (gBattleStruct->bouncedMoveIsUsed)
     {

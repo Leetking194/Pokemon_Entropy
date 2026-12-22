@@ -58,6 +58,7 @@
 #define SetBattlerTypes(battler, type1, ...) \
     do \
     { \
+        gBattleStruct->forecast[battler].applied = FALSE; \
         gBattleMons[battler].types[0] = type1; \
         gBattleMons[battler].types[1] = DEFAULT(type1, __VA_ARGS__); \
         gBattleMons[battler].types[2] = DEFAULT_2(TYPE_NONE, __VA_ARGS__); \
@@ -2705,6 +2706,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     enum Ability oldAbility = gBattleMons[battlerAtk].ability;
 
     gChosenMove = MOVE_UNAVAILABLE;
+    gBattleStruct->forecast[battlerAtk] = (struct ForecastState){0};
     gBattleMons[battlerAtk].volatiles.transformed = TRUE;
     gBattleMons[battlerAtk].volatiles.disabledMove = MOVE_NONE;
     gBattleMons[battlerAtk].volatiles.disableTimer = 0;

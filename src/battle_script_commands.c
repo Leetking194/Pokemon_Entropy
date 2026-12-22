@@ -2842,6 +2842,8 @@ static void Cmd_switchindataupdate(void)
     }
 
     SwitchInClearSetData(battler, &oldData.volatiles);
+    if (GetActiveGimmick(battler) == GIMMICK_TERA)
+        ApplyForecastType(gBattleMons[battler].types, GetBattlerPartyState(battler)->teraForecastType);
 
     // Restore battle-only stats after Baton Pass has transferred Power Trick.
     ApplyZeroToHeroStats(battler);
@@ -7339,6 +7341,12 @@ void BS_TryRevertWeatherForm(void)
 {
     NATIVE_ARGS();
     enum BattlerId battler = gBattlersBySpeed[gBattlerOrderIndex];
+    if (gBattleMons[battler].ability == ABILITY_FORECAST && GetBaseSpecies(gBattleMons[battler].species) != SPECIES_CASTFORM)
+    {
+        gBattlescriptCurrInstr = cmd->nextInstr;
+        TryUpdateForecast(battler);
+        return;
+    }
     // Faint and ability cleanup can revisit weather without starting a new storm.
     bool32 noice = gBattleMons[battler].species == SPECIES_EISCUE_NOICE;
     if (IsBattlerAlive(battler)
@@ -8904,6 +8912,7 @@ void BS_UpdateDynamax(void)
 
     UpdateHealthboxAttribute(gHealthboxSpriteIds[battler], mon, HEALTHBOX_ALL);
     gBattlescriptCurrInstr = cmd->nextInstr;
+    TryUpdateForecast(battler);
 }
 
 // Goes to the jump instruction if the target is Dynamaxed.

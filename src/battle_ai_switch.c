@@ -80,6 +80,16 @@ static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum Par
     gAiThinkingStruct->saved[switchinBattler].saved = TRUE;
     SetBattlerAiData(switchinBattler, gAiLogicData);
     u32 switchinWeather = AI_GetSwitchinWeather(switchinBattler);
+    enum Type forecast = TYPE_NONE;
+    struct BattlePokemon *candidate = &gBattleMons[switchinBattler];
+    bool32 native = GetBaseSpecies(candidate->species) == SPECIES_CASTFORM;
+    if (!native && GetActiveGimmick(switchinBattler) == GIMMICK_TERA)
+        ApplyForecastType(candidate->types, GetBattlerPartyState(switchinBattler)->teraForecastType);
+    else if (gAiLogicData->abilities[switchinBattler] == ABILITY_FORECAST)
+    {
+        u32 weather = native ? switchinWeather & (B_WEATHER_SUN | B_WEATHER_RAIN | B_WEATHER_ICY_ANY) : switchinWeather;
+        forecast = GetForecastType(weather, gAiLogicData->holdEffects[switchinBattler]);
+    }
     if (gAiLogicData->abilities[switchinBattler] == ABILITY_ICE_FACE && !(switchinWeather & B_WEATHER_ICY_ANY))
     {
         ApplyIceFaceStats(switchinBattler, mon, TRUE);
@@ -98,8 +108,15 @@ static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum Par
         // NOTE: at time of writing, no AI switch logic is dependent up battler -> ally and/or ally -> battler damage being updated 
         if (switchinBattler == battlerIndex || IsBattlerAlly(switchinBattler, battlerIndex) || !IsBattlerAlive(battlerIndex))
             continue;
+        // Score hazards before adaptation for each opposing battler.
+        if (forecast != TYPE_NONE)
+        {
+            candidate->types[0] = GetSpeciesType(candidate->species, 0);
+            candidate->types[1] = GetSpeciesType(candidate->species, 1);
+        }
         SetBattlerStatStagesForSwitchin(switchinBattler, battlerIndex, switchinTerrain);
         SetBattlerHPChangeForSwitch(switchinBattler, battlerIndex);
+        ApplyForecastType(candidate->types, forecast);
         CalcBattlerAiMovesData(gAiLogicData, switchinBattler, battlerIndex, switchinWeather, switchinTerrain);
         CalcBattlerAiMovesData(gAiLogicData, battlerIndex, switchinBattler, switchinWeather, switchinTerrain);
     }
@@ -1702,6 +1719,30 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler)
     return hazardDamage;
 }
 
+// Later scoring revisits hazards after the candidate has already adapted.
+// Only use this on a simulated switch-in, never on the live battler.
+static u32 GetCandidateHazardsDamage(enum BattlerId battler, enum PartySlot slot)
+{
+    if (gAiLogicData->abilities[battler] != ABILITY_FORECAST)
+        return GetSwitchinHazardsDamage(battler);
+
+    struct BattlePokemon *candidate = &gBattleMons[battler];
+    enum PartySlot active = gBattlerPartyIndexes[battler];
+    enum Type primary = candidate->types[0];
+    enum Type secondary = candidate->types[1];
+    gBattlerPartyIndexes[battler] = slot;
+    if (GetActiveGimmick(battler) != GIMMICK_TERA || GetBaseSpecies(candidate->species) == SPECIES_CASTFORM)
+    {
+        candidate->types[0] = GetSpeciesType(candidate->species, 0);
+        candidate->types[1] = GetSpeciesType(candidate->species, 1);
+    }
+    u32 damage = GetSwitchinHazardsDamage(battler);
+    candidate->types[0] = primary;
+    candidate->types[1] = secondary;
+    gBattlerPartyIndexes[battler] = active;
+    return damage;
+}
+
 // Gets damage / healing from weather
 static s32 GetSwitchinWeatherImpact(enum BattlerId battler)
 {
@@ -1901,7 +1942,7 @@ static u32 GetSwitchinStatusDamage(enum BattlerId battler)
 static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *context, enum Move move, const struct IncomingHealInfo *healInfo, u32 originalHp)
 {
     enum BattlerId battler = context->battler;
-    u32 hazardDamage = GetSwitchinHazardsDamage(battler);
+    u32 hazardDamage = GetCandidateHazardsDamage(battler, context->partyMonIndex);
     u32 hazardCheckHp = healInfo->healBeforeHazards ? gBattleMons[battler].maxHP : gBattleMons[battler].hp;
     u32 startingHP;
 
@@ -2745,7 +2786,7 @@ enum PartySlot AI_SelectRevivalBlessingMon(enum BattlerId battler)
         gBattleMons[battler].status1 = 0;
 
         // Avoid reviving something that will immediately faint to hazards
-        if (GetSwitchinHazardsDamage(battler) >= gBattleMons[battler].hp)
+        if (GetCandidateHazardsDamage(battler, monIndex) >= gBattleMons[battler].hp)
             continue;
 
         s32 bestDamage = 0;
