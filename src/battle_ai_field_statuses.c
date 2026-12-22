@@ -22,7 +22,7 @@
 #include "constants/moves.h"
 #include "constants/items.h"
 
-static bool32 DoesAbilityBenefitFromWeather(enum Ability ability, u32 weather);
+static bool32 DoesAbilityBenefitFromWeather(enum BattlerId battler, u32 weather);
 static bool32 DoesAbilityBenefitFromTerrain(enum Ability ability, enum BattleTerrain terrain);
 // A move is light sensitive if it is boosted by Sunny Day and weakened by low light weathers.
 static bool32 IsLightSensitiveMove(enum Move move);
@@ -154,12 +154,14 @@ bool32 FieldStatusChecker(enum BattlerId battler, u32 fieldStatus, enum FieldEff
     return (result == desiredResult);
 }
 
-static bool32 DoesAbilityBenefitFromWeather(enum Ability ability, u32 weather)
+static bool32 DoesAbilityBenefitFromWeather(enum BattlerId battler, u32 weather)
 {
-    switch (ability)
+    switch (gAiLogicData->abilities[battler])
     {
     case ABILITY_FORECAST:
-        return (weather & (B_WEATHER_RAIN | B_WEATHER_SUN | B_WEATHER_ICY_ANY));
+        // A virtual primary replacement can also cost a resistance or STAB.
+        return GetBaseSpecies(gBattleMons[battler].species) == SPECIES_CASTFORM
+            && (weather & (B_WEATHER_RAIN | B_WEATHER_SUN | B_WEATHER_ICY_ANY));
     case ABILITY_MAGIC_GUARD:
     case ABILITY_OVERCOAT:
         return (weather & B_WEATHER_DAMAGING_ANY);
@@ -254,7 +256,7 @@ static enum FieldEffectOutcome BenefitsFromSun(enum BattlerId battler)
             return FIELD_EFFECT_NEUTRAL;
     }
 
-    if (DoesAbilityBenefitFromWeather(ability, B_WEATHER_SUN)
+    if (DoesAbilityBenefitFromWeather(battler, B_WEATHER_SUN)
      || HasLightSensitiveMove(battler)
      || HasDamagingMoveOfType(battler, TYPE_FIRE)
      || HasMoveWithEffect(battler, EFFECT_WEATHER_BALL)
@@ -270,7 +272,7 @@ static enum FieldEffectOutcome BenefitsFromSun(enum BattlerId battler)
 // Sandstorm
 static enum FieldEffectOutcome BenefitsFromSandstorm(enum BattlerId battler)
 {
-    if (DoesAbilityBenefitFromWeather(gAiLogicData->abilities[battler], B_WEATHER_SANDSTORM)
+    if (DoesAbilityBenefitFromWeather(battler, B_WEATHER_SANDSTORM)
      || IS_BATTLER_OF_TYPE(battler, TYPE_ROCK)
      || HasMoveWithEffect(battler, EFFECT_WEATHER_BALL))
         return FIELD_EFFECT_POSITIVE;
@@ -279,7 +281,7 @@ static enum FieldEffectOutcome BenefitsFromSandstorm(enum BattlerId battler)
     {
         if (!IS_BATTLER_ANY_TYPE(GetBattlerLeftFoe(battler), TYPE_ROCK, TYPE_GROUND, TYPE_STEEL)
          && gAiLogicData->holdEffects[GetBattlerLeftFoe(battler)] != HOLD_EFFECT_SAFETY_GOGGLES
-         && !DoesAbilityBenefitFromWeather(gAiLogicData->abilities[GetBattlerLeftFoe(battler)], B_WEATHER_SANDSTORM))
+         && !DoesAbilityBenefitFromWeather(GetBattlerLeftFoe(battler), B_WEATHER_SANDSTORM))
             return FIELD_EFFECT_POSITIVE;
         else
             return FIELD_EFFECT_NEUTRAL;
@@ -291,7 +293,7 @@ static enum FieldEffectOutcome BenefitsFromSandstorm(enum BattlerId battler)
 // Hail or Snow
 static enum FieldEffectOutcome BenefitsFromHailOrSnow(enum BattlerId battler, u32 weather)
 {
-    if (DoesAbilityBenefitFromWeather(gAiLogicData->abilities[battler], weather)
+    if (DoesAbilityBenefitFromWeather(battler, weather)
      || IS_BATTLER_OF_TYPE(battler, TYPE_ICE)
      || HasMoveWithEffect(battler, EFFECT_WEATHER_BALL)
      || HasMoveWithFlag(battler, MoveAlwaysHitsInHailSnow)
@@ -316,7 +318,7 @@ static enum FieldEffectOutcome BenefitsFromRain(enum BattlerId battler)
     if (gAiLogicData->holdEffects[battler] == HOLD_EFFECT_UTILITY_UMBRELLA)
         return FIELD_EFFECT_NEUTRAL;
 
-    if (DoesAbilityBenefitFromWeather(gAiLogicData->abilities[battler], B_WEATHER_RAIN)
+    if (DoesAbilityBenefitFromWeather(battler, B_WEATHER_RAIN)
       || HasMoveWithFlag(battler, MoveAlwaysHitsInRain)
       || HasDamagingMoveOfType(battler, TYPE_WATER)
       || HasMoveWithEffect(battler, EFFECT_WEATHER_BALL)

@@ -873,6 +873,7 @@ const u8 *const gBattleStringsTable[STRINGID_COUNT] =
     [STRINGID_THREWBAIT]                            = COMPOUND_STRING("{B_PLAYER_NAME} threw some BAIT\nat the {B_OPPONENT_MON1_NAME}!"),
     [STRINGID_PKMNANGRY]                            = COMPOUND_STRING("{B_OPPONENT_MON1_NAME} is angry!"),
     [STRINGID_PKMNEATING]                           = COMPOUND_STRING("{B_OPPONENT_MON1_NAME} is eating!"),
+    [STRINGID_FORECASTADAPTED]                     = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} adapted to\nthe weather!"),
     [STRINGID_ICEFACEBROKE]                        = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX}'s ice face broke!"),
     [STRINGID_ICEFACERESTORED]                     = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX}'s ice face returned!"),
     [STRINGID_PKMNDISGUISEWASBUSTED]                = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX}'s disguise was busted!"),

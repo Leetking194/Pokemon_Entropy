@@ -576,6 +576,7 @@ struct PartyState
     u32 freezeTurns:2;
     u32 disguiseSpent:1; // Once per party member, even after revival or ability loss.
     u32 iceFaceBroken:1; // Non-native holders only, renewable by icy weather.
+    u16 teraForecastType:5; // Frozen contribution, retained across Tera switches.
     enum Item usedHeldItem;
 };
 
@@ -598,6 +599,15 @@ struct EventStates
     u32 moveEndBlock:8;
     enum StatChangeResolution resolution:8;
     enum FaintedEffectsBlock faintedEffects;
+};
+
+// Only the first two slots belong to Forecast. Added types are independent.
+struct ForecastState
+{
+    u16 primary:5;
+    u16 secondary:5;
+    u16 weather:4;
+    u16 applied:1;
 };
 
 // Cleared at the beginning of the battle. Fields need to be cleared when needed manually otherwise.
@@ -774,6 +784,7 @@ struct BattleStruct
     u8 intimidateActivated:1;
     u8 allowPartingShot:1;
     u8 adrenalineOrbActivated:1; // prevents looping after an adrenaline stat changed
+    struct ForecastState forecast[MAX_BATTLERS_COUNT];
 };
 
 struct AiBattleData
@@ -858,6 +869,7 @@ static inline bool32 IsBattleMoveStatus(enum Move move)
 
 #define SET_BATTLER_TYPE(battler, type)              \
 {                                                    \
+    gBattleStruct->forecast[battler].applied = FALSE; \
     gBattleMons[battler].types[0] = type;            \
     gBattleMons[battler].types[1] = type;            \
     gBattleMons[battler].types[2] = TYPE_MYSTERY;    \

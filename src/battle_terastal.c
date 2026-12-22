@@ -1,5 +1,6 @@
 #include "global.h"
 #include "battle.h"
+#include "battle_util.h"
 #include "battle_anim.h"
 #include "battle_controllers.h"
 #include "battle_interface.h"
@@ -19,6 +20,9 @@
 // Sets flags and variables upon a battler's Terastallization.
 void ActivateTera(enum BattlerId battler)
 {
+    if (gBattleStruct->forecast[battler].applied)
+        GetBattlerPartyState(battler)->teraForecastType = gBattleMons[battler].types[0];
+
     // Set appropriate flags.
     SetActiveGimmick(battler, GIMMICK_TERA);
     SetGimmickAsActivated(battler, GIMMICK_TERA);

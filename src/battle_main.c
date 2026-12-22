@@ -3045,6 +3045,8 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
     gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
 
+    gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
+
     // Clear selected party ID so Revival Blessing doesn't get confused.
     gSelectedMonPartyId = PARTY_SLOT_NONE;
 
@@ -3078,6 +3080,7 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
     gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
     gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
+    gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     bool32 keepTransformed = gBattleMons[battlerLeavingField].volatiles.transformed;
     enum Species originalSpecies = gBattleMons[battlerLeavingField].volatiles.transformedMonSpecies;
     memset(&gBattleMons[battlerLeavingField].volatiles, 0, sizeof(struct Volatiles));

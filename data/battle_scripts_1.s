@@ -3663,6 +3663,12 @@ BattleScript_OwnTempoPreventsRet::
 	waitmessage B_WAIT_TIME_LONG
 	return
 
+BattleScript_ForecastAdapted::
+	call BattleScript_AbilityPopUp
+	printstring STRINGID_FORECASTADAPTED
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
 BattleScript_IceFaceBreak::
 	call BattleScript_AbilityPopUp
 	printstring STRINGID_ICEFACEBROKE

@@ -2906,6 +2906,91 @@ static bool32 TryDancer(void)
     return FALSE;
 }
 
+enum Type GetForecastType(u32 weather, enum HoldEffect holdEffect)
+{
+    if (weather & (B_WEATHER_SUN | B_WEATHER_RAIN))
+    {
+        if (holdEffect == HOLD_EFFECT_UTILITY_UMBRELLA)
+            return TYPE_NONE;
+        return weather & B_WEATHER_SUN ? TYPE_FIRE : TYPE_WATER;
+    }
+    if (weather & B_WEATHER_ICY_ANY)
+        return TYPE_ICE;
+    if (weather & B_WEATHER_SANDSTORM)
+        return TYPE_ROCK;
+    if (weather & B_WEATHER_STRONG_WINDS)
+        return TYPE_FLYING;
+    return TYPE_NONE;
+}
+
+// Also used on the AI's candidate copy. Never touch the added type.
+void ApplyForecastType(enum Type types[static 3], enum Type type)
+{
+    if (type == TYPE_NONE)
+        return;
+    if (types[1] == types[0])
+        types[1] = type;
+    types[0] = type;
+}
+
+static void RestoreForecastTypes(enum BattlerId battler)
+{
+    struct ForecastState *state = &gBattleStruct->forecast[battler];
+    if (state->applied)
+    {
+        gBattleMons[battler].types[0] = state->primary;
+        gBattleMons[battler].types[1] = state->secondary;
+    }
+    *state = (struct ForecastState){0};
+}
+
+static void AdaptForecastTypes(enum BattlerId battler, enum Type type, enum BattleWeather weather)
+{
+    struct ForecastState *state = &gBattleStruct->forecast[battler];
+    enum Type *types = gBattleMons[battler].types;
+    state->weather = weather;
+    state->primary = types[0];
+    state->secondary = types[1];
+    state->applied = TRUE;
+    ApplyForecastType(types, type);
+}
+
+bool32 TryUpdateForecast(enum BattlerId battler)
+{
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    struct ForecastState *state = &gBattleStruct->forecast[battler];
+
+    if ((mon->ability != ABILITY_FORECAST && !state->weather) || !IsBattlerAlive(battler))
+        return FALSE;
+    if (mon->volatiles.transformed || GetBaseSpecies(mon->species) == SPECIES_CASTFORM)
+        return FALSE;
+    if (GetActiveGimmick(battler) == GIMMICK_TERA)
+        return FALSE;
+
+    bool32 enabled = GetBattlerAbility(battler) == ABILITY_FORECAST;
+    u32 weather = enabled ? GetWeather() : B_WEATHER_NONE;
+    enum Type type = GetForecastType(weather, GetBattlerHoldEffect(battler));
+    enum BattleWeather event = type == TYPE_NONE ? BATTLE_WEATHER_NONE : GetBattleWeather(weather);
+
+    // An independent overwrite (e.g. Soak) relinquishes ownership but keeps
+    // the event key. Repeated callbacks must not undo the move.
+    if (event == state->weather)
+        return FALSE;
+
+    enum Type oldPrimary = mon->types[0];
+    enum Type oldSecondary = mon->types[1];
+    RestoreForecastTypes(battler);
+    if (type != TYPE_NONE)
+        AdaptForecastTypes(battler, type, event);
+    if (!enabled || (oldPrimary == mon->types[0] && oldSecondary == mon->types[1]))
+        return FALSE;
+
+    gBattleScripting.battler = gBattlerAbility = battler;
+    gBattleScripting.abilityPopupOverwrite = ABILITY_FORECAST;
+    BattleScriptCall(BattleScript_ForecastAdapted);
+    return TRUE;
+}
+
 static bool32 UsesVirtualIceFace(enum Species species);
 static const u8 *UpdateVirtualIceFace(enum BattlerId battler, bool32 broken);
 
@@ -2939,6 +3024,8 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
     case ABILITYEFFECT_ON_FORM_CHANGE:
         switch (gLastUsedAbility)
         {
+        case ABILITY_FORECAST:
+            return TryUpdateForecast(battler);
         case ABILITY_TERAFORM_ZERO:
             if (gBattleStruct->overworldWeatherPresent)
             {
@@ -4638,6 +4725,8 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                     continue;
                 ResetTruantToggleOnAbilitySuppression(battlerDef);
                 RemoveRuinAbilityFlags(battlerDef);
+                if (gBattleStruct->forecast[battlerDef].weather && GetActiveGimmick(battlerDef) != GIMMICK_TERA)
+                    RestoreForecastTypes(battlerDef);
             }
 
             gBattleMons[battler].volatiles.neutralizingGas = TRUE;
@@ -4752,8 +4841,12 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         gLastUsedAbility = GetBattlerAbility(battler);
         switch (gLastUsedAbility)
         {
+        case ABILITY_FORECAST:
+            if (GetBaseSpecies(gBattleMons[battler].species) != SPECIES_CASTFORM)
+                return TryUpdateForecast(battler);
+            [[fallthrough]];
         case ABILITY_ICE_FACE:
-            if (UsesVirtualIceFace(gBattleMons[battler].species))
+            if (gLastUsedAbility == ABILITY_ICE_FACE && UsesVirtualIceFace(gBattleMons[battler].species))
             {
                 if (!gBattleMons[battler].volatiles.transformed && !gBattleMons[battler].volatiles.weatherAbilityDone
                  && (GetWeather() & B_WEATHER_ICY_ANY))
@@ -4769,7 +4862,6 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 break;
             }
             [[fallthrough]];
-        case ABILITY_FORECAST:
         case ABILITY_FLOWER_GIFT:
         {
             u32 weather = GetWeather();
@@ -5032,6 +5124,8 @@ void OverwriteBattlerAbility(enum BattlerId battler, enum Ability ability)
 {
     enum Ability oldAbility = gBattleMons[battler].ability;
 
+    if (oldAbility == ABILITY_FORECAST && ability != oldAbility && GetActiveGimmick(battler) != GIMMICK_TERA)
+        RestoreForecastTypes(battler);
     gBattleMons[battler].ability = gBattleMons[battler].volatiles.overwrittenAbility = ability;
     UpdateTruantToggleForAbilityChange(battler, oldAbility);
 }
@@ -8890,7 +8984,15 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
     enum Ability oldAbility = gBattleMons[battler].ability;
 
     if (!CanBattlerFormChange(battler, method))
-    return FALSE;
+        return FALSE;
+    if (method == FORM_CHANGE_BATTLE_WEATHER)
+    {
+        // Cleanup also queries normal forms, even when no ability fired.
+        if (gBattleMons[battler].species == SPECIES_CASTFORM_NORMAL && ability != ABILITY_FORECAST)
+            return FALSE;
+        if (ability == ABILITY_FORECAST && GetBaseSpecies(gBattleMons[battler].species) != SPECIES_CASTFORM)
+            return FALSE;
+    }
 
     enum Species currentSpecies = GetMonData(mon, MON_DATA_SPECIES);
     enum Species targetSpecies = GetBattleFormChangeTargetSpecies(battler, method, ability);
@@ -8923,7 +9025,21 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         gBattleMons[battler].species = targetSpecies;
         if (GetConfig(B_AUTOTOMIZE_FORM_CHANGE) >= GEN_6)
             gBattleMons[battler].volatiles.autotomizeCount = 0;
+        struct ForecastState previous = gBattleStruct->forecast[battler];
+        enum Type addedType = gBattleMons[battler].types[2];
+        gBattleStruct->forecast[battler] = (struct ForecastState){0};
         RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX);
+
+        // Carry an ongoing adaptation onto fresh form types without replaying
+        // the popup. New activations are handled by the form's normal script.
+        if (previous.applied && GetBattlerAbility(battler) == ABILITY_FORECAST)
+        {
+            u32 weather = GetWeather();
+            enum Type type = GetForecastType(weather, GetBattlerHoldEffect(battler));
+            gBattleMons[battler].types[2] = addedType;
+            if (type != TYPE_NONE && GetBattleWeather(weather) == previous.weather)
+                AdaptForecastTypes(battler, type, previous.weather);
+        }
         // Acquiring the ability mid-storm is not a fresh weather event.
         if (oldAbility != ABILITY_ICE_FACE && gBattleMons[battler].ability == ABILITY_ICE_FACE
          && (GetWeather() & B_WEATHER_ICY_ANY))
@@ -9987,7 +10103,13 @@ void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDy
         }
     }
     // Update the ability before recalculating heroic battle stats.
+    // A same-form recalculation (e.g. Dynamax ending) must not discard
+    // an adaptation or a later overwrite. Real form changes clear the key.
+    enum Type priorTypes[3];
+    memcpy(priorTypes, gBattleMons[battler].types, sizeof(priorTypes));
     CopyMonAbilityAndTypesToBattleMon(battler, mon);
+    if (gBattleStruct->forecast[battler].weather)
+        memcpy(gBattleMons[battler].types, priorTypes, sizeof(priorTypes));
 
     // Losing Zero to Hero removes its transformation state.
     if (gBattleMons[battler].ability != ABILITY_ZERO_TO_HERO)
@@ -10192,6 +10314,16 @@ void RemoveBattlerType(enum BattlerId battler, enum Type type)
     u32 i;
     if (GetActiveGimmick(battler) == GIMMICK_TERA) // don't remove type if Terastallized
         return;
+    // A removal such as Burn Up also removes matching underlying types.
+    // Removing only a weather contribution must not erase the hidden primary.
+    struct ForecastState *state = &gBattleStruct->forecast[battler];
+    if (state->applied)
+    {
+        if (state->primary == type)
+            state->primary = TYPE_MYSTERY;
+        if (state->secondary == type)
+            state->secondary = TYPE_MYSTERY;
+    }
     for (i = 0; i < 3; i++)
     {
         if (*(u8 *)(&gBattleMons[battler].types[0] + i) == type)
