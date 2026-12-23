@@ -844,6 +844,8 @@ const u8 *GetSpeciesCategory(enum Species species);
 const u8 *GetSpeciesPokedexDescription(enum Species species);
 u32 GetSpeciesHeight(enum Species species);
 u32 GetSpeciesWeight(enum Species species);
+enum Type GetMultitypeType(enum Species species, enum Ability ability, enum Item item);
+void SetInitialMonTypes(struct BattlePokemon *mon);
 enum Type GetSpeciesType(enum Species species, u8 slot);
 enum Ability GetSpeciesAbility(enum Species species, u8 slot);
 u32 GetSpeciesBaseHP(enum Species species);

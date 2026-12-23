@@ -166,6 +166,8 @@ enum Species GetBattleFormChangeTargetSpecies(enum BattlerId battler, enum FormC
 bool32 TryRevertPartyMonFormChange(enum PartySlot partyIndex);
 bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum Ability ability);
 bool32 DoBattlersShareType(enum BattlerId battler1, enum BattlerId battler2);
+void GiveBattlerItem(enum BattlerId battler, enum Item item);
+bool32 AI_CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId);
 bool32 CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId);
 enum Species GetBattlerVisualSpecies(enum BattlerId battler);
 bool32 TryClearIllusion(enum BattlerId battler, enum Ability ability);
@@ -210,8 +212,9 @@ enum MoveTarget GetBattlerMoveTargetType(enum BattlerId battler, enum Move move)
 bool32 CanTargetBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move);
 void ApplyZeroToHeroStats(enum BattlerId battler);
 void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon *mon, bool32 updateSpeedStat);
+void InitBattlerTypes(enum BattlerId battler);
 void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *mon);
-void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDynamaxing);
+void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDynamaxing, bool32 formChanged);
 bool32 IsGen6ExpShareEnabled(void);
 bool32 MoveHasAdditionalEffect(enum Move move, enum MoveEffect moveEffect);
 bool32 MoveHasAdditionalEffectOnSide(enum Move move, enum MoveEffect moveEffect);

@@ -3207,6 +3207,34 @@ u32 GetSpeciesWeight(enum Species species)
     return gSpeciesInfo[SanitizeSpeciesId(species)].weight;
 }
 
+// The native table is the allowlist. Signature crystals can have the same
+// secondary ID as a generic crystal without enabling the corresponding form.
+static enum Type GetItemFormType(enum Species native, enum Ability ability, enum Item item)
+{
+    const struct FormChange *forms = GetSpeciesFormChanges(native);
+    for (u32 i = 0; forms != NULL && forms[i].method != FORM_CHANGE_TERMINATOR; i++)
+    {
+        if (forms[i].method == FORM_CHANGE_ITEM_HOLD && forms[i].param1 == item && forms[i].param2 == ability)
+            return GetSpeciesType(forms[i].targetSpecies, 0);
+    }
+    return TYPE_NONE;
+}
+
+enum Type GetMultitypeType(enum Species species, enum Ability ability, enum Item item)
+{
+    if (ability != ABILITY_MULTITYPE || item == ITEM_NONE || GetBaseSpecies(species) == SPECIES_ARCEUS)
+        return TYPE_NONE;
+    return GetItemFormType(SPECIES_ARCEUS, ability, item);
+}
+
+void SetInitialMonTypes(struct BattlePokemon *mon)
+{
+    enum Type type = GetMultitypeType(mon->species, mon->ability, mon->item);
+    mon->types[0] = type != TYPE_NONE ? type : GetSpeciesType(mon->species, 0);
+    mon->types[1] = type != TYPE_NONE ? type : GetSpeciesType(mon->species, 1);
+    mon->types[2] = TYPE_MYSTERY;
+}
+
 enum Type GetSpeciesType(enum Species species, u8 slot)
 {
     return gSpeciesInfo[SanitizeSpeciesId(species)].types[slot];
@@ -3394,12 +3422,10 @@ void PokemonToBattleMon(struct Pokemon *src, struct BattlePokemon *dst)
     dst->spDefense = GetMonData(src, MON_DATA_SPDEF);
     dst->abilityNum = GetMonData(src, MON_DATA_ABILITY_NUM);
     dst->otId = GetMonData(src, MON_DATA_OT_ID);
-    dst->types[0] = GetSpeciesType(dst->species, 0);
-    dst->types[1] = GetSpeciesType(dst->species, 1);
-    dst->types[2] = TYPE_MYSTERY;
     dst->isShiny = IsMonShiny(src);
     dst->affectionHearts = GetMonAffectionHearts(src);
     dst->ability = GetAbilityBySpecies(dst->species, dst->abilityNum);
+    SetInitialMonTypes(dst);
     GetMonData(src, MON_DATA_NICKNAME, nickname);
     StringCopy_Nickname(dst->nickname, nickname);
     GetMonData(src, MON_DATA_OT_NAME, dst->otName);
@@ -5919,16 +5945,25 @@ enum Species GetFormChangeTargetSpeciesBoxMon(struct BoxPokemon *boxMon, enum Fo
     if (formChanges == NULL)
         return species;
 
+    u32 slot = GetBoxMonData(boxMon, MON_DATA_ABILITY_NUM);
     struct FormChangeContext ctx =
     {
         .method = method,
         .currentSpecies = species,
         .heldItem = GetBoxMonData(boxMon, MON_DATA_HELD_ITEM),
-        .ability = GetAbilityBySpecies(species, GetBoxMonData(boxMon, MON_DATA_ABILITY_NUM)),
+        .ability = GetAbilityBySpecies(species, slot),
         .partyItemUsed = gSpecialVar_ItemId,
         .multichoiceSelection = gSpecialVar_Result,
         .status = GetBoxMonData(boxMon, MON_DATA_STATUS),
     };
+
+    // Only normalize permanent party/box data when the same slot keeps
+    // the same ability. Never infer permanent loss from battle suppression.
+    if ((method == FORM_CHANGE_ITEM_HOLD || method == FORM_CHANGE_BEGIN_BATTLE)
+        && species != SPECIES_ARCEUS && GetBaseSpecies(species) == SPECIES_ARCEUS
+        && ctx.ability != ABILITY_MULTITYPE && ctx.ability != ABILITY_NONE
+        && slot < NUM_ABILITY_SLOTS && GetSpeciesAbility(SPECIES_ARCEUS, slot) == ctx.ability)
+        return SPECIES_ARCEUS;
 
     return GetFormChangeTargetSpecies_Internal(ctx);
 }

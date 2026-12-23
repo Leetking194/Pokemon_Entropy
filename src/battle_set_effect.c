@@ -59,6 +59,7 @@
     do \
     { \
         gBattleStruct->forecast[battler].applied = FALSE; \
+        gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
         gBattleMons[battler].types[0] = type1; \
         gBattleMons[battler].types[1] = DEFAULT(type1, __VA_ARGS__); \
         gBattleMons[battler].types[2] = DEFAULT_2(TYPE_NONE, __VA_ARGS__); \
@@ -1580,7 +1581,7 @@ static void HandleSetEffectRecycle(struct BattleCalcValues *cv, struct SetEffect
     {
         gLastUsedItem = *usedHeldItem;
         *usedHeldItem = ITEM_NONE;
-        gBattleMons[se->effectBattler].item = gLastUsedItem;
+        GiveBattlerItem(se->effectBattler, gLastUsedItem);
         gBattleMons[se->effectBattler].volatiles.unburdenActive = FALSE;
 
         BtlController_EmitSetMonData(
@@ -2707,6 +2708,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
 
     gChosenMove = MOVE_UNAVAILABLE;
     gBattleStruct->forecast[battlerAtk] = (struct ForecastState){0};
+    gBattleStruct->battlerState[battlerAtk].multitypeOverridden = FALSE;
     gBattleMons[battlerAtk].volatiles.transformed = TRUE;
     gBattleMons[battlerAtk].volatiles.disabledMove = MOVE_NONE;
     gBattleMons[battlerAtk].volatiles.disableTimer = 0;
@@ -3275,8 +3277,8 @@ static void HandleSetEffectTrick(struct BattleCalcValues *cv, struct SetEffect *
     }
     else if (!cv->onlyChecking)
     {
-        gBattleMons[cv->battlerAtk].item = oldItemDef;
-        gBattleMons[se->effectBattler].item = oldItemAtk;
+        GiveBattlerItem(cv->battlerAtk, oldItemDef);
+        GiveBattlerItem(se->effectBattler, oldItemAtk);
 
         RecordItemEffectBattle(cv->battlerAtk, GetItemHoldEffect(oldItemDef));
         RecordItemEffectBattle(se->effectBattler, GetItemHoldEffect(oldItemAtk));
@@ -3557,7 +3559,8 @@ static void HandleSetEffectReflectType(struct BattleCalcValues *cv, struct SetEf
     enum Type targetTypes[3];
     GetBattlerTypes(se->effectBattler, FALSE, targetTypes);
 
-    bool32 speciesTypeImmutable = targetBaseSpecies == SPECIES_ARCEUS
+    bool32 speciesTypeImmutable = cv->abilities[se->effectBattler] == ABILITY_MULTITYPE
+                               || targetBaseSpecies == SPECIES_ARCEUS
                                || targetBaseSpecies == SPECIES_SILVALLY;
 
     bool32 isTeraActive = GetActiveGimmick(cv->battlerAtk) == GIMMICK_TERA;

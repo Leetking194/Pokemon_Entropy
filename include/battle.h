@@ -556,7 +556,8 @@ struct BattlerState
     u16 toxicChainActivates:1;
     u16 substituteBlocked:1;
     u16 guardSplit:1; // Preserve averaged defenses during virtual Ice Face changes.
-    u16 padding:5;
+    u16 multitypeOverridden:1; // A move owns the current pair until the holder leaves.
+    u16 padding:4;
     // End of Word
 };
 
@@ -576,6 +577,8 @@ struct PartyState
     u32 freezeTurns:2;
     u32 disguiseSpent:1; // Once per party member, even after revival or ability loss.
     u32 iceFaceBroken:1; // Non-native holders only, renewable by icy weather.
+    u16 teraMultitypePrimary:5;
+    u16 teraMultitypeSecondary:5;
     u16 teraForecastType:5; // Frozen contribution, retained across Tera switches.
     enum Item usedHeldItem;
 };
@@ -870,6 +873,7 @@ static inline bool32 IsBattleMoveStatus(enum Move move)
 #define SET_BATTLER_TYPE(battler, type)              \
 {                                                    \
     gBattleStruct->forecast[battler].applied = FALSE; \
+    gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
     gBattleMons[battler].types[0] = type;            \
     gBattleMons[battler].types[1] = type;            \
     gBattleMons[battler].types[2] = TYPE_MYSTERY;    \

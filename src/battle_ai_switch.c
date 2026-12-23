@@ -1723,6 +1723,15 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler)
 // Only use this on a simulated switch-in, never on the live battler.
 static u32 GetCandidateHazardsDamage(enum BattlerId battler, enum PartySlot slot)
 {
+    if (gAiLogicData->abilities[battler] == ABILITY_MULTITYPE)
+    {
+        // Read the candidate's Tera state, not the outgoing party slot.
+        enum PartySlot active = gBattlerPartyIndexes[battler];
+        gBattlerPartyIndexes[battler] = slot;
+        u32 damage = GetSwitchinHazardsDamage(battler);
+        gBattlerPartyIndexes[battler] = active;
+        return damage;
+    }
     if (gAiLogicData->abilities[battler] != ABILITY_FORECAST)
         return GetSwitchinHazardsDamage(battler);
 
@@ -2088,9 +2097,23 @@ uq4_12_t GetTypeMatchupAgainstTypes(enum BattlerId opposingBattler, enum Type de
     return typeEffectiveness1 + typeEffectiveness2;
 }
 
+static uq4_12_t GetPartySlotTypeMatchup(enum BattlerId opposingBattler, enum BattlerId battler, enum PartySlot slot)
+{
+    if (gAiLogicData->abilities[battler] == ABILITY_MULTITYPE)
+    {
+        enum PartySlot active = gBattlerPartyIndexes[battler];
+        enum Type types[3];
+        gBattlerPartyIndexes[battler] = slot;
+        GetBattlerTypes(battler, FALSE, types);
+        gBattlerPartyIndexes[battler] = active;
+        return GetTypeMatchupAgainstTypes(opposingBattler, types[0], types[1]);
+    }
+    return GetTypeMatchupAgainstTypes(opposingBattler, gBattleMons[battler].types[0], gBattleMons[battler].types[1]);
+}
+
 uq4_12_t GetBattlerTypeMatchup(enum BattlerId opposingBattler, enum BattlerId battler)
 {
-    return GetTypeMatchupAgainstTypes(opposingBattler, gBattleMons[battler].types[0], gBattleMons[battler].types[1]);
+    return GetPartySlotTypeMatchup(opposingBattler, battler, gBattlerPartyIndexes[battler]);
 }
 
 static enum PartySlot GetSwitchinCandidate(u32 switchinCategory, struct SwitchAiContext *switchContext)
@@ -2345,7 +2368,7 @@ static enum PartySlot GetBestMonIntegrated(struct SwitchAiContext *switchContext
         s32 priorityDamage = GetMaxPriorityDamagePlayerCouldDealToSwitchin(switchContext->battler, switchContext->opposingBattler, &bestPlayerPriorityMove);
         hitsToKOAI = GetSwitchinHitsToKO(bestDamage, switchContext, bestPlayerMove, healInfo, originalHp);
         hitsToKOAIPriority = GetSwitchinHitsToKO(priorityDamage, switchContext, bestPlayerPriorityMove, healInfo, originalHp);
-        typeMatchup = GetBattlerTypeMatchup(switchContext->opposingBattler, switchContext->battler);
+        typeMatchup = GetPartySlotTypeMatchup(switchContext->opposingBattler, switchContext->battler, monIndex);
         canSwitchinWin1v1 = FALSE;
         bool32 anyMoveCanWin1v1 = FALSE;
 
@@ -2604,7 +2627,7 @@ static enum PartySlot GetBestMonVanilla(struct SwitchAiContext *switchContext)
         if (gAiLogicData->abilities[switchContext->battler] == ABILITY_TRUANT && IsTruantMonVulnerable(switchContext->battler, switchContext->opposingBattler))
             continue;
 
-        typeMatchup = GetBattlerTypeMatchup(switchContext->opposingBattler, switchContext->battler);
+        typeMatchup = GetPartySlotTypeMatchup(switchContext->opposingBattler, switchContext->battler, monIndex);
 
         for (u32 moveIndex = 0; moveIndex < MAX_MON_MOVES; moveIndex++)
         {
@@ -2801,7 +2824,7 @@ enum PartySlot AI_SelectRevivalBlessingMon(enum BattlerId battler)
                 bestDamage = damage;
         }
 
-        uq4_12_t typeMatchup = GetBattlerTypeMatchup(opposingBattler, battler);
+        uq4_12_t typeMatchup = GetPartySlotTypeMatchup(opposingBattler, battler, monIndex);
         s32 score = bestDamage + gBattleMons[battler].maxHP;
 
         // Reviving the ace is usually high value. give it a small bonus but still let matchup/coverage decide
