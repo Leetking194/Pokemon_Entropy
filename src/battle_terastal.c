@@ -23,6 +23,14 @@ void ActivateTera(enum BattlerId battler)
     if (gBattleStruct->forecast[battler].applied)
         GetBattlerPartyState(battler)->teraForecastType = gBattleMons[battler].types[0];
 
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    if (!mon->volatiles.transformed && mon->ability == ABILITY_MULTITYPE && GetBaseSpecies(mon->species) != SPECIES_ARCEUS)
+    {
+        struct PartyState *state = GetBattlerPartyState(battler);
+        state->teraMultitypePrimary = mon->types[0];
+        state->teraMultitypeSecondary = mon->types[1];
+    }
+
     // Set appropriate flags.
     SetActiveGimmick(battler, GIMMICK_TERA);
     SetGimmickAsActivated(battler, GIMMICK_TERA);

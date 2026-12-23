@@ -6729,7 +6729,8 @@ static inline u32 CalcMoveBasePowerAfterModifiers(struct DamageContext *ctx)
     case EFFECT_KNOCK_OFF:
         if (B_KNOCK_OFF_DMG >= GEN_6
             && gBattleMons[battlerDef].item != ITEM_NONE
-            && CanBattlerGetOrLoseItem(battlerDef, battlerAtk, gBattleMons[battlerDef].item))
+            && (ctx->aiCalc ? AI_CanBattlerGetOrLoseItem(battlerDef, battlerAtk, gBattleMons[battlerDef].item)
+                            : CanBattlerGetOrLoseItem(battlerDef, battlerAtk, gBattleMons[battlerDef].item)))
             modifier = uq4_12_multiply(modifier, UQ_4_12(1.5));
         break;
     default:
@@ -9028,7 +9029,7 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         struct ForecastState previous = gBattleStruct->forecast[battler];
         enum Type addedType = gBattleMons[battler].types[2];
         gBattleStruct->forecast[battler] = (struct ForecastState){0};
-        RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX);
+        RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX, TRUE);
 
         // Carry an ongoing adaptation onto fresh form types without replaying
         // the popup. New activations are handled by the form's normal script.
@@ -9076,13 +9077,34 @@ bool32 DoBattlersShareType(enum BattlerId battler1, enum BattlerId battler2)
     return FALSE;
 }
 
-bool32 CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId)
+// A real transfer is a new typing event. Item suppression and temporary
+// script substitutions must never replay it.
+void GiveBattlerItem(enum BattlerId battler, enum Item item)
+{
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    if (mon->item == item)
+        return;
+    mon->item = item;
+    enum Type type = GetMultitypeType(mon->species, mon->ability, item);
+    if (type != TYPE_NONE && !mon->volatiles.transformed && GetActiveGimmick(battler) != GIMMICK_TERA)
+    {
+        gBattleStruct->battlerState[battler].multitypeOverridden = FALSE;
+        mon->types[0] = mon->types[1] = type;
+    }
+}
+
+static bool32 CanChangeHeldItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId, enum Ability ability)
 {
     enum Species fromSpecies = gBattleMons[fromBattler].species;
     enum Species otherSpecies = gBattleMons[battler].species;
 
     enum HoldEffect holdEffect = GetItemHoldEffect(itemId); // Raw hold effect
 
+    // Only lock the actual outgoing item. Several callers probe both
+    // directions, including hypothetical incoming items.
+    if (gBattleMons[fromBattler].item == itemId
+        && GetMultitypeType(fromSpecies, ability, itemId) != TYPE_NONE)
+        return FALSE;
     if (ItemIsMail(itemId))
         return FALSE;
     else if (itemId == ITEM_ENIGMA_BERRY_E_READER)
@@ -9098,6 +9120,21 @@ bool32 CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battle
         return FALSE;
     else
         return TRUE;
+}
+
+bool32 CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId)
+{
+    return CanChangeHeldItem(fromBattler, battler, itemId, gBattleMons[fromBattler].ability);
+}
+
+bool32 AI_CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId)
+{
+    enum Ability ability = gAiLogicData->abilities[fromBattler];
+    if (ability == ABILITY_MULTITYPE && !IsAiBattlerAware(fromBattler)
+        && !IsAiFlagPresent(AI_FLAG_ITEM_OMNISCIENCE)
+        && GetRecordedPartyMonData(fromBattler)->holdEffect == HOLD_EFFECT_NONE)
+        ability = ABILITY_NONE;
+    return CanChangeHeldItem(fromBattler, battler, itemId, ability);
 }
 
 enum Species GetBattlerVisualSpecies(enum BattlerId battler)
@@ -10056,6 +10093,21 @@ void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon 
     ApplyIceFaceStats(battler, mon, TRUE);
 }
 
+void InitBattlerTypes(enum BattlerId battler)
+{
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    SetInitialMonTypes(mon);
+    if (GetActiveGimmick(battler) == GIMMICK_TERA)
+    {
+        struct PartyState *state = GetBattlerPartyState(battler);
+        if (state->teraMultitypePrimary != TYPE_NONE)
+        {
+            mon->types[0] = state->teraMultitypePrimary;
+            mon->types[1] = state->teraMultitypeSecondary;
+        }
+    }
+}
+
 void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *mon)
 {
     gBattleMons[battler].ability = GetMonAbility(mon);
@@ -10071,12 +10123,10 @@ void CopyMonAbilityAndTypesToBattleMon(enum BattlerId battler, struct Pokemon *m
         gBattleMons[battler].ability = forcedAbility;
     }
     #endif
-    gBattleMons[battler].types[0] = GetSpeciesType(gBattleMons[battler].species, 0);
-    gBattleMons[battler].types[1] = GetSpeciesType(gBattleMons[battler].species, 1);
-    gBattleMons[battler].types[2] = TYPE_MYSTERY;
+    InitBattlerTypes(battler);
 }
 
-void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDynamaxing)
+void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDynamaxing, bool32 formChanged)
 {
     u32 hp = GetMonData(mon, MON_DATA_HP);
     u32 oldMaxHp = GetMonData(mon, MON_DATA_MAX_HP);
@@ -10107,9 +10157,19 @@ void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDy
     // an adaptation or a later overwrite. Real form changes clear the key.
     enum Type priorTypes[3];
     memcpy(priorTypes, gBattleMons[battler].types, sizeof(priorTypes));
-    CopyMonAbilityAndTypesToBattleMon(battler, mon);
-    if (gBattleStruct->forecast[battler].weather)
-        memcpy(gBattleMons[battler].types, priorTypes, sizeof(priorTypes));
+    struct BattlePokemon *active = &gBattleMons[battler];
+    bool32 hadMultitype = active->ability == ABILITY_MULTITYPE;
+    if (!(hadMultitype && active->volatiles.transformed))
+        CopyMonAbilityAndTypesToBattleMon(battler, mon);
+    // An independent replacement or removal survives loss/retention.
+    // On gain the new ability evaluates the new form and its current item.
+    if (gBattleStruct->forecast[battler].weather
+        || (hadMultitype && (!formChanged || gBattleStruct->battlerState[battler].multitypeOverridden)))
+        memcpy(active->types, priorTypes, sizeof(priorTypes));
+    else if (hadMultitype || active->ability == ABILITY_MULTITYPE)
+        active->types[2] = priorTypes[2];
+    if (active->ability != ABILITY_MULTITYPE)
+        gBattleStruct->battlerState[battler].multitypeOverridden = FALSE;
 
     // Losing Zero to Hero removes its transformation state.
     if (gBattleMons[battler].ability != ABILITY_ZERO_TO_HERO)
@@ -10314,6 +10374,9 @@ void RemoveBattlerType(enum BattlerId battler, enum Type type)
     u32 i;
     if (GetActiveGimmick(battler) == GIMMICK_TERA) // don't remove type if Terastallized
         return;
+    if (gBattleMons[battler].ability == ABILITY_MULTITYPE
+        && (gBattleMons[battler].types[0] == type || gBattleMons[battler].types[1] == type))
+        gBattleStruct->battlerState[battler].multitypeOverridden = TRUE;
     // A removal such as Burn Up also removes matching underlying types.
     // Removing only a weather contribution must not erase the hidden primary.
     struct ForecastState *state = &gBattleStruct->forecast[battler];
@@ -10798,7 +10861,7 @@ void BestowItem(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     MarkBattlerForControllerExec(battlerAtk);
     CheckSetUnburden(battlerAtk);
 
-    gBattleMons[battlerDef].item = gLastUsedItem;
+    GiveBattlerItem(battlerDef, gLastUsedItem);
     BtlController_EmitSetMonData(battlerDef, B_COMM_TO_CONTROLLER, REQUEST_HELDITEM_BATTLE, 0, sizeof(gBattleMons[battlerDef].item), &gBattleMons[battlerDef].item);
     MarkBattlerForControllerExec(battlerDef);
     gBattleMons[battlerDef].volatiles.unburdenActive = FALSE;

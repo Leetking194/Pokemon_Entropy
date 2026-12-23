@@ -5127,7 +5127,7 @@ static enum MoveEndResult MoveEndMoveBlock(struct BattleCalcValues *cv)
                 }
                 else
                 {
-                    gBattleMons[cv->battlerAtk].item = gLastUsedItem;
+                    GiveBattlerItem(cv->battlerAtk, gLastUsedItem);
                 }
 
                 if (B_RETURN_STOLEN_NPC_ITEMS >= GEN_5 && IsTrainerBattle())

@@ -3046,6 +3046,7 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
 
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
+    gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
 
     // Clear selected party ID so Revival Blessing doesn't get confused.
     gSelectedMonPartyId = PARTY_SLOT_NONE;
@@ -3081,6 +3082,7 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
     gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
+    gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
     bool32 keepTransformed = gBattleMons[battlerLeavingField].volatiles.transformed;
     enum Species originalSpecies = gBattleMons[battlerLeavingField].volatiles.transformedMonSpecies;
     memset(&gBattleMons[battlerLeavingField].volatiles, 0, sizeof(struct Volatiles));
@@ -3162,9 +3164,6 @@ static void DoBattleIntro(void)
             else
             {
                 memcpy(&gBattleMons[battler], &gBattleResources->bufferB[battler][4], sizeof(struct BattlePokemon));
-                gBattleMons[battler].types[0] = GetSpeciesType(gBattleMons[battler].species, 0);
-                gBattleMons[battler].types[1] = GetSpeciesType(gBattleMons[battler].species, 1);
-                gBattleMons[battler].types[2] = TYPE_MYSTERY;
                 gBattleMons[battler].ability = GetAbilityBySpecies(gBattleMons[battler].species, gBattleMons[battler].abilityNum);
                 gBattleStruct->battlerState[battler].hpOnSwitchout = gBattleMons[battler].hp;
                 memset(&gBattleMons[battler].volatiles, 0, sizeof(struct Volatiles));
@@ -3182,6 +3181,7 @@ static void DoBattleIntro(void)
                     gBattleMons[battler].ability = forcedAbility;
                 }
                 #endif
+                SetInitialMonTypes(&gBattleMons[battler]);
             }
 
             // Draw sprite.
@@ -5567,8 +5567,9 @@ enum Type GetDynamicMoveType(struct Pokemon *mon, enum Move move, enum BattlerId
         heldItem = GetMonData(mon, MON_DATA_HELD_ITEM, 0);
         holdEffect = GetItemHoldEffect(heldItem);
         ability = GetMonAbility(mon);
-        types[0] = GetSpeciesType(species, 0);
-        types[1] = GetSpeciesType(species, 1);
+        enum Type itemType = GetMultitypeType(species, ability, heldItem);
+        types[0] = itemType != TYPE_NONE ? itemType : GetSpeciesType(species, 0);
+        types[1] = itemType != TYPE_NONE ? itemType : GetSpeciesType(species, 1);
         types[2] = TYPE_MYSTERY;
         gimmick = GIMMICK_NONE;
     }

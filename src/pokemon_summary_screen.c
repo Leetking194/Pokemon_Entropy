@@ -4473,8 +4473,12 @@ static void SetMonTypeIcons(void)
     }
     else
     {
-        SetTypeSpritePosAndPal(GetSpeciesType(summary->species, 0), 120, 48, SPRITE_ARR_ID_TYPE);
-        if (GetSpeciesType(BXPY_SummaryScreen_TransformSpeciesId(sMonSummaryScreen->mode,summary->species), 0) != GetSpeciesType(BXPY_SummaryScreen_TransformSpeciesId(sMonSummaryScreen->mode,summary->species), 1))
+        enum Type type = TYPE_NONE;
+        if (!BXPY_IsSummaryScreenForEnemy(sMonSummaryScreen->mode)
+            || (!BXPY_ShouldHideEnemyAbility(sMonSummaryScreen->mode) && BXPY_SummaryScreen_ShouldShowFullItem(sMonSummaryScreen->mode)))
+            type = GetMultitypeType(summary->species, GetAbilityBySpecies(summary->species, summary->abilityNum), summary->item);
+        SetTypeSpritePosAndPal(type != TYPE_NONE ? type : GetSpeciesType(summary->species, 0), 120, 48, SPRITE_ARR_ID_TYPE);
+        if (type == TYPE_NONE && GetSpeciesType(BXPY_SummaryScreen_TransformSpeciesId(sMonSummaryScreen->mode,summary->species), 0) != GetSpeciesType(BXPY_SummaryScreen_TransformSpeciesId(sMonSummaryScreen->mode,summary->species), 1))
         {
             SetTypeSpritePosAndPal(GetSpeciesType(summary->species, 1), 160, 48, SPRITE_ARR_ID_TYPE + 1);
             SetSpriteInvisibility(SPRITE_ARR_ID_TYPE + 1, FALSE);
