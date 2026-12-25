@@ -1416,7 +1416,8 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
     enum Ability ability = cv->abilities[battler];
 
     if (TryBattleFormChange(battler, FORM_CHANGE_BATTLE_TURN_END, ability)
-        || TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END, ability))
+        || (ability != ABILITY_ZEN_MODE && ability != ABILITY_RAGE_MODE
+         && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END, ability)))
     {
         gBattleScripting.battler = battler;
         gBattleScripting.abilityPopupOverwrite = ability; // To prevent the new form's ability from pop up
@@ -1427,14 +1428,6 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
             break;
         case ABILITY_HUNGER_SWITCH:
             BattleScriptCall(BattleScript_BattlerFormChangeNoPopup);
-            break;
-        case ABILITY_ZEN_MODE:
-            if (gBattleMons[battler].species == SPECIES_DARMANITAN_ZEN
-            || gBattleMons[battler].species == SPECIES_DARMANITAN_GALAR_ZEN)
-                gBattleCommunication[MULTISTRING_CHOOSER] = B_MSG_ZEN_MODE_TRIGGERED;
-            else
-                gBattleCommunication[MULTISTRING_CHOOSER] = B_MSG_ZEN_MODE_ENDED;
-            BattleScriptCall(BattleScript_ZenMode);
             break;
         default:
             BattleScriptCall(BattleScript_BattlerFormChange); // Generic animation
@@ -1658,6 +1651,11 @@ bool32 DoEndTurnEffects(void)
 
     if (gBattleOutcome != 0 && gBattleStruct->eventState.endTurn < ENDTURN_TRAINER_A_SLIDES) // Skip most stuff if battle's outcome is determined
         gBattleStruct->eventState.endTurn = ENDTURN_TRAINER_A_SLIDES;
+
+    // A residual script and its nested item/healing scripts have returned.
+    // Re-enter at the same event cursor until all actual edges are presented.
+    if (TryReconcileHpModes())
+        return TRUE;
 
     struct BattleCalcValues cv = {0};
     for (battler = 0; battler < gBattlersCount; battler++)

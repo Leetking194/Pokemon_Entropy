@@ -3043,7 +3043,8 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     gSpecialStatuses[battlerLeavingField].damagedByAttack = FALSE;
     gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
-    gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
+    ResetSplitStats(battlerLeavingField);
+    ResetVirtualModeState(battlerLeavingField);
 
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
@@ -3080,7 +3081,8 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
 
     gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
-    gBattleStruct->battlerState[battlerLeavingField].guardSplit = FALSE;
+    ResetSplitStats(battlerLeavingField);
+    ResetVirtualModeState(battlerLeavingField);
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
     bool32 keepTransformed = gBattleMons[battlerLeavingField].volatiles.transformed;

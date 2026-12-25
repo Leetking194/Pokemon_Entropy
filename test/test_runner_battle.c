@@ -393,9 +393,18 @@ static void ResetTestInventory()
     }
 }
 
-static void StartBattle(void)
+static void ResetBattleTrial(void)
 {
     memset(&DATA.trial, 0, sizeof(DATA.trial));
+    // Workers reuse EWRAM across battles. Start each trial with fresh
+    // animation metadata, preserving it throughout the battle itself.
+    memset(gTransformedPersonalities, 0, sizeof(gTransformedPersonalities));
+    memset(gTransformedShininess, 0, sizeof(gTransformedShininess));
+}
+
+static void StartBattle(void)
+{
+    ResetBattleTrial();
 
     SetVariablesForRecordedBattle(&DATA.recordedBattle);
     if (STATE->trials)
@@ -2210,7 +2219,7 @@ static void CB2_BattleTest_NextTrial(void)
         PrintTestName();
         gTestRunnerState.result = TEST_RESULT_PASS;
         DATA.recordedBattle.rngSeed = MakeRngValue(STATE->runTrial);
-        memset(&DATA.trial, 0, sizeof(DATA.trial));
+        ResetBattleTrial();
         ResetTestInventory();
         SetVariablesForRecordedBattle(&DATA.recordedBattle);
         SetMainCallback2(CB2_InitBattle);

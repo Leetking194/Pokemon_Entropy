@@ -1505,6 +1505,7 @@ static u32 GetBattlerMonData(enum BattlerId battler, struct Pokemon *party, enum
         battleMon.metLevel = GetMonData(&party[monId], MON_DATA_MET_LEVEL);
         battleMon.isShiny = GetMonData(&party[monId], MON_DATA_IS_SHINY);
         battleMon.affectionHearts = GetMonAffectionHearts(&party[monId]);
+        battleMon.splitAttack = battleMon.splitDefense = FALSE;
         GetMonData(&party[monId], MON_DATA_NICKNAME, nickname);
         StringCopy_Nickname(battleMon.nickname, nickname);
         GetMonData(&party[monId], MON_DATA_OT_NAME, battleMon.otName);

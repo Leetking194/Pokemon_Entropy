@@ -2616,6 +2616,7 @@ BattleScript_MegaEvolutionAfterString:
 	waitmessage B_WAIT_TIME_LONG
 	switchinabilities BS_SCRIPTING
 	effectsafterformchange
+	callnative BS_ReconcileGimmickHpModes
 	end3
 
 BattleScript_WishMegaEvolution::
@@ -2677,13 +2678,22 @@ BattleScript_BattlerFormChangeFromAfterAnimation::
 
 BattleScript_ZenMode::
 	flushtextbox
-	call BattleScript_AbilityPopUpScripting
-	handleformchange BS_SCRIPTING, 0
+	showabilitypopup
+	pause B_WAIT_TIME_SHORT
+	handleformchange BS_SCRIPTING, 0, FALSE
 	playanimation BS_SCRIPTING, B_ANIM_FORM_CHANGE
 	waitanimation
 	handleformchange BS_SCRIPTING, 1
+	goto BattleScript_HpModeMessage
+
+BattleScript_VirtualMode::
+	flushtextbox
+	showabilitypopup
+	pause B_WAIT_TIME_SHORT
+BattleScript_HpModeMessage:
 	printfromtable gZenModeStringIds
 	waitmessage B_WAIT_TIME_SHORT
+	callnative BS_RestoreHpModeContext
 	return
 
 BattleScript_BattlerFormChangeDisguise::
@@ -4815,6 +4825,7 @@ BattleScript_DynamaxBegins_GigantamaxString_02:
 	printstring STRINGID_PKMNGIGANTAMAXED
 	waitmessage B_WAIT_TIME_LONG
 BattleScript_DynamaxBegins_Ret:
+	callnative BS_ReconcileGimmickHpModes
 	end3
 
 BattleScript_DynamaxEnds::

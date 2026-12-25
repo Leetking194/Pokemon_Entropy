@@ -74,7 +74,6 @@ SINGLE_BATTLE_TEST("Role Play and Doodle fail if target's ability can't be copie
     PARAMETRIZE { species = SPECIES_ARCEUS; ability = ABILITY_MULTITYPE; }
     PARAMETRIZE { species = SPECIES_CHERRIM; ability = ABILITY_FLOWER_GIFT; }
     PARAMETRIZE { species = SPECIES_ZORUA; ability = ABILITY_ILLUSION; }
-    PARAMETRIZE { species = SPECIES_DARMANITAN; ability = ABILITY_ZEN_MODE; }
     PARAMETRIZE { species = SPECIES_AEGISLASH; ability = ABILITY_STANCE_CHANGE; }
     PARAMETRIZE { species = SPECIES_MUK_ALOLA; ability = ABILITY_POWER_OF_ALCHEMY; }
     PARAMETRIZE { species = SPECIES_PASSIMIAN; ability = ABILITY_RECEIVER; }
@@ -111,7 +110,10 @@ SINGLE_BATTLE_TEST("Role Play fails if user's ability can't be suppressed")
 
     PARAMETRIZE { species = SPECIES_ARCEUS; ability = ABILITY_MULTITYPE; }
     if (B_UPDATED_ABILITY_DATA >= GEN_7)
-        PARAMETRIZE { species = SPECIES_DARMANITAN; ability = ABILITY_ZEN_MODE; }
+    {
+        PARAMETRIZE { species = SPECIES_DARMANITAN;       ability = ABILITY_ZEN_MODE; }
+        PARAMETRIZE { species = SPECIES_DARMANITAN_GALAR; ability = ABILITY_RAGE_MODE; }
+    }
     PARAMETRIZE { species = SPECIES_AEGISLASH; ability = ABILITY_STANCE_CHANGE; }
     PARAMETRIZE { species = SPECIES_MINIOR; ability = ABILITY_SHIELDS_DOWN; }
     PARAMETRIZE { species = SPECIES_WISHIWASHI; ability = ABILITY_SCHOOLING; }
@@ -137,5 +139,26 @@ SINGLE_BATTLE_TEST("Role Play fails if user's ability can't be suppressed")
         MESSAGE("But it failed!");
         NOT ANIMATION(ANIM_TYPE_MOVE, MOVE_DOODLE, opponent);
         MESSAGE("But it failed!");
+    }
+}
+
+SINGLE_BATTLE_TEST("Role Play and Doodle copy both regional Darmanitan abilities")
+{
+    enum Species species;
+    enum Ability ability;
+    enum Move move;
+    PARAMETRIZE { species = SPECIES_DARMANITAN;       ability = ABILITY_ZEN_MODE;  move = MOVE_ROLE_PLAY; }
+    PARAMETRIZE { species = SPECIES_DARMANITAN_GALAR; ability = ABILITY_RAGE_MODE; move = MOVE_ROLE_PLAY; }
+    PARAMETRIZE { species = SPECIES_DARMANITAN;       ability = ABILITY_ZEN_MODE;  move = MOVE_DOODLE; }
+    PARAMETRIZE { species = SPECIES_DARMANITAN_GALAR; ability = ABILITY_RAGE_MODE; move = MOVE_DOODLE; }
+
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET) { Ability(ABILITY_TELEPATHY); }
+        OPPONENT(species) { Ability(ability); }
+    } WHEN {
+        TURN { MOVE(player, move); MOVE(opponent, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(player->ability, ability);
+        EXPECT_EQ(opponent->ability, ability);
     }
 }

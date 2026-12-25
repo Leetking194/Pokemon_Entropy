@@ -559,7 +559,7 @@
 
 // NOTE: If the stack is too small the test runner will probably crash
 // or loop.
-#define BATTLE_TEST_STACK_SIZE 1024
+#define BATTLE_TEST_STACK_SIZE 2048 // Allow nested switch scoring and damage calculations in THEN.
 #define MAX_TURNS 16
 #define MAX_QUEUED_EVENTS 30
 #define MAX_EXPECTED_ACTIONS 10

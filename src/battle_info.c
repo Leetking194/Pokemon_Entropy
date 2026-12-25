@@ -531,6 +531,16 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Cursed"),
         COMPOUND_STRING("The Pokémon loses 1/4 of its max HP at the end of every turn.")
     },
+    [INFO_ADDED_PSYCHIC] =
+    {
+        COMPOUND_STRING("Added Psychic"),
+        COMPOUND_STRING("The Pokémon also has the Psychic type.")
+    },
+    [INFO_ADDED_FIRE] =
+    {
+        COMPOUND_STRING("Added Fire"),
+        COMPOUND_STRING("The Pokémon also has the Fire type.")
+    },
     [INFO_TRICK_OR_TREAT] =
     {
         COMPOUND_STRING("Trick-or-Treating"),
@@ -1954,17 +1964,13 @@ static void Detail_DestroyTypeIcons(void)
 static void Detail_RefreshTypeIcons(void)
 {
     enum BattlerId battler = GetSelectedBattler();
-    enum Type type1 = gBattleMons[battler].types[0];
-    enum Type type2 = gBattleMons[battler].types[1];
+    enum Type types[3];
+    GetBattlerTypes(battler, FALSE, types);
+    enum Type type1 = types[0];
+    enum Type type2 = types[1];
     u32 windowId = sData->windowIds[WIN_DETAIL_HEADER];
 
     Detail_DestroyTypeIcons();
-
-    if (GetActiveGimmick(battler) == GIMMICK_TERA)
-    {
-        type1 = GetBattlerTeraType(battler);
-        type2 = type1;
-    }
 
     s32 windowLeftPx = GetWindowAttribute(windowId, WINDOW_TILEMAP_LEFT) * 8;
     s32 windowTopPx = GetWindowAttribute(windowId, WINDOW_TILEMAP_TOP) * 8;
@@ -2534,21 +2540,33 @@ static void TryAddActiveDamageNonTypes(enum BattleSide side)
     }
 }
 
-static void TryAddActiveThirdType(enum BattlerId battler, enum BattleSide side)
+enum BattleInfoLabels GetBattleInfoAddedType(enum BattlerId battler)
 {
     enum Type types[3];
     GetBattlerTypes(battler, FALSE, types);
+    if (types[2] == types[0] || types[2] == types[1])
+        return INFO_NONE;
+
     switch (types[2])
     {
     case TYPE_GHOST:
-        TryAddActiveStatus(INFO_TRICK_OR_TREAT, TRUE, side);
-        break;
+        return INFO_TRICK_OR_TREAT;
     case TYPE_GRASS:
-        TryAddActiveStatus(INFO_FORESTS_CURSE, TRUE, side);
-        break;
+        return INFO_FORESTS_CURSE;
+    case TYPE_PSYCHIC:
+        return INFO_ADDED_PSYCHIC;
+    case TYPE_FIRE:
+        return INFO_ADDED_FIRE;
     default:
-        break;
+        return INFO_NONE;
     }
+}
+
+static void TryAddActiveThirdType(enum BattlerId battler, enum BattleSide side)
+{
+    enum BattleInfoLabels label = GetBattleInfoAddedType(battler);
+    if (label != INFO_NONE)
+        TryAddActiveStatus(label, TRUE, side);
 }
 
 static void Detail_BuildTurnFractionText(u8 *dst, u32 remaining, u32 total)

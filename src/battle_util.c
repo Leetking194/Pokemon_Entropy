@@ -8994,6 +8994,8 @@ bool32 TryRevertPartyMonFormChange(enum PartySlot partyIndex)
     return changedForm;
 }
 
+static void GrantVirtualModeType(enum BattlerId battler, enum Ability ability);
+
 bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum Ability ability)
 {
     struct Pokemon *mon = GetBattlerMon(battler);
@@ -9038,6 +9040,15 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         if (GetBattlerPartyState(battler)->changedSpecies == SPECIES_NONE)
             GetBattlerPartyState(battler)->changedSpecies = gBattleMons[battler].species;
 
+        struct BattlePokemon *bp = &gBattleMons[battler];
+        struct BattlerState *state = &gBattleStruct->battlerState[battler];
+        enum Ability mode = GetVirtualModeAbility(battler);
+        enum VirtualModeState previousMode = state->virtualMode;
+        bool32 splitAtk = bp->splitAttack, splitDef = bp->splitDefense;
+        bool32 power = state->powerSplit, guard = state->guardSplit;
+        u16 atk = bp->attack, def = bp->defense, spAtk = bp->spAttack, spDef = bp->spDefense, speed = bp->speed;
+        if (mode != ABILITY_NONE)
+            ReleaseVirtualModeStats(battler, mon);
         TryToSetBattleFormChangeMoves(mon, method);
         SetMonData(mon, MON_DATA_SPECIES, &targetSpecies);
         gBattleMons[battler].species = targetSpecies;
@@ -9051,6 +9062,43 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         // party slot's ability. Suppression is still evaluated separately.
         if (method == FORM_CHANGE_BATTLE_WEATHER && gBattleMons[battler].volatiles.overwrittenAbility)
             gBattleMons[battler].ability = oldAbility;
+
+        // Form copies reset split flags and load unswapped natural stats.
+        // Preserve independent replacements across native and virtual routes.
+        if (mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
+         || IsHpModeAbility(bp->ability) || IsHpModeAbility(ability))
+        {
+            bp->splitAttack = splitAtk;
+            bp->splitDefense = splitDef;
+            state->powerSplit = power;
+            state->guardSplit = guard;
+            if (bp->volatiles.powerTrick)
+            {
+                u16 temp;
+                SWAP(bp->attack, bp->defense, temp);
+            }
+            if (bp->volatiles.powerTrick ? splitDef : splitAtk)
+                bp->attack = atk;
+            if (bp->volatiles.powerTrick ? splitAtk : splitDef)
+                bp->defense = def;
+            if (power)
+                bp->spAttack = spAtk;
+            if (guard)
+                bp->spDefense = spDef;
+            if (bp->volatiles.speedSwapped)
+                bp->speed = speed;
+        }
+
+        // A retained mode is continuous. Rebase only its stats. Restore the
+        // surviving third slot without reclaiming a removed or displaced grant.
+        if (mode != ABILITY_NONE && bp->ability == mode && bp->hp && !gBattleOutcome
+         && GetBattlerAbilityIgnoreMoldBreaker(battler) == mode && ApplyVirtualModeStats(battler, mon))
+        {
+            if (previousMode == VIRTUAL_ZEN_OWNS_PSYCHIC || previousMode == VIRTUAL_RAGE_OWNS_FIRE)
+                GrantVirtualModeType(battler, mode);
+            else if (addedType != bp->types[0] && addedType != bp->types[1])
+                bp->types[2] = addedType;
+        }
 
         // Carry an ongoing adaptation onto fresh form types without replaying
         // the popup. New activations are handled by the form's normal script.
@@ -9982,6 +10030,334 @@ static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 
     return value;
 }
 
+u32 GetVirtualModeBonus(u32 bst)
+{
+    static const struct { u16 bst, bonus; } curve[] =
+    {
+        {200, 150}, {250, 130}, {300, 110}, {350, 95}, {400, 80},
+        {450, 67}, {480, 60}, {500, 55}, {550, 42}, {600, 30},
+        {650, 20}, {700, 10}, {750, 5},
+    };
+
+    if (bst <= curve[0].bst)
+        return curve[0].bonus;
+    for (u32 i = 1; i < ARRAY_COUNT(curve); i++)
+    {
+        if (bst <= curve[i].bst)
+        {
+            u32 span = curve[i].bst - curve[i - 1].bst;
+            // Round the weighted sum. Rounding the decrement loses half ties.
+            return (curve[i - 1].bonus * (curve[i].bst - bst)
+                  + curve[i].bonus * (bst - curve[i - 1].bst) + span / 2) / span;
+        }
+    }
+    return curve[ARRAY_COUNT(curve) - 1].bonus;
+}
+
+u32 GetZenModeSpeedCost(u32 speed)
+{
+    if (speed <= 1)
+        return 0;
+    return min(speed - 1, min(40, (40 * speed + 47) / 95));
+}
+
+bool32 CalculateVirtualModeBases(enum Species species, enum Ability ability, u32 bases[NUM_STATS])
+{
+    // An active native form must return to Standard before switching modes.
+    if (!IsHpModeAbility(ability)
+     || species == SPECIES_DARMANITAN_ZEN || species == SPECIES_DARMANITAN_GALAR_ZEN
+     || (species == SPECIES_DARMANITAN_STANDARD && ability == ABILITY_ZEN_MODE)
+     || (species == SPECIES_DARMANITAN_GALAR_STANDARD && ability == ABILITY_RAGE_MODE)
+     || species == SPECIES_NONE || species >= NUM_SPECIES || !IsSpeciesEnabled(species))
+        return FALSE;
+
+    u32 bst = 0;
+    for (u32 stat = 0; stat < NUM_STATS; stat++)
+    {
+        bases[stat] = GetSpeciesBaseStat(species, stat);
+        bst += bases[stat];
+    }
+
+    u32 speed = bases[STAT_SPEED];
+    if (speed == 0)
+        return FALSE;
+
+    u32 bonus = GetVirtualModeBonus(bst);
+    if (ability == ABILITY_ZEN_MODE)
+    {
+        u32 cost = GetZenModeSpeedCost(speed);
+        u32 pool = bonus + cost;
+        u32 defense = (pool + (bases[STAT_DEF] <= bases[STAT_SPDEF])) / 2;
+        bases[STAT_SPEED] -= cost;
+        bases[STAT_DEF] += defense;
+        bases[STAT_SPDEF] += pool - defense;
+    }
+    else
+    {
+        u32 offense = (bonus + 1) / 3;
+        bases[STAT_SPEED] += bonus - offense;
+        if (bases[STAT_ATK] == bases[STAT_SPATK])
+        {
+            bases[STAT_ATK] += (offense + 1) / 2;
+            bases[STAT_SPATK] += offense / 2;
+        }
+        else if (bases[STAT_ATK] > bases[STAT_SPATK])
+            bases[STAT_ATK] += offense;
+        else
+            bases[STAT_SPATK] += offense;
+    }
+    return TRUE;
+}
+
+enum Ability GetVirtualModeAbility(enum BattlerId battler)
+{
+    switch (gBattleStruct->battlerState[battler].virtualMode)
+    {
+    case VIRTUAL_ZEN:
+    case VIRTUAL_ZEN_OWNS_PSYCHIC:
+        return ABILITY_ZEN_MODE;
+    case VIRTUAL_RAGE:
+    case VIRTUAL_RAGE_OWNS_FIRE:
+        return ABILITY_RAGE_MODE;
+    default:
+        return ABILITY_NONE;
+    }
+}
+
+// A committed write transfers ownership even when Reflect Type copies the same
+// third type. Speculative calculations and temporary masks must bypass this.
+void ReplaceAdditionalType(enum BattlerId battler, enum Type type)
+{
+    struct BattlerState *state = &gBattleStruct->battlerState[battler];
+    if (state->virtualMode == VIRTUAL_ZEN_OWNS_PSYCHIC)
+        state->virtualMode = VIRTUAL_ZEN;
+    else if (state->virtualMode == VIRTUAL_RAGE_OWNS_FIRE)
+        state->virtualMode = VIRTUAL_RAGE;
+    gBattleMons[battler].types[2] = type;
+}
+
+static bool32 AddModeType(struct BattlePokemon *bp, enum Ability ability)
+{
+    // Underlying membership remains dynamic even under ordinary Tera.
+    enum Type type = ability == ABILITY_ZEN_MODE ? TYPE_PSYCHIC : TYPE_FIRE;
+    for (u32 i = 0; i < 3; i++)
+        if (bp->types[i] == type)
+            return FALSE;
+
+    bp->types[2] = type;
+    return TRUE;
+}
+
+static void GrantVirtualModeType(enum BattlerId battler, enum Ability ability)
+{
+    if (AddModeType(&gBattleMons[battler], ability))
+        gBattleStruct->battlerState[battler].virtualMode = ability == ABILITY_ZEN_MODE
+            ? VIRTUAL_ZEN_OWNS_PSYCHIC : VIRTUAL_RAGE_OWNS_FIRE;
+}
+
+// Reset on departure or after restoring the natural stats. Never erase a replacement.
+void ResetVirtualModeState(enum BattlerId battler)
+{
+    enum VirtualModeState mode = gBattleStruct->battlerState[battler].virtualMode;
+    enum Type added = gBattleMons[battler].types[2];
+    if ((mode == VIRTUAL_ZEN_OWNS_PSYCHIC && added == TYPE_PSYCHIC)
+     || (mode == VIRTUAL_RAGE_OWNS_FIRE && added == TYPE_FIRE))
+        gBattleMons[battler].types[2] = TYPE_MYSTERY;
+    gBattleStruct->battlerState[battler].virtualMode = VIRTUAL_MODE_INACTIVE;
+}
+
+static void SetVirtualModeStats(struct BattlePokemon *bp, const struct BattlerState *state, struct Pokemon *mon, enum Ability ability, const u32 bases[NUM_STATS])
+{
+    bool32 trick = bp->volatiles.powerTrick;
+    // Base <= 255 + 150. At level 100 even 31 IV, 255 EV, beneficial
+    // nature and full friendship keep the calculated stat below 1,100.
+    if (!bp->volatiles.speedSwapped)
+        bp->speed = CalculateBattleStatFromBase(mon, STAT_SPEED, bases[STAT_SPEED]);
+
+    if (ability == ABILITY_ZEN_MODE)
+    {
+        if (!bp->splitDefense)
+        {
+            u16 *defense = trick ? &bp->attack : &bp->defense;
+            *defense = CalculateBattleStatFromBase(mon, STAT_DEF, bases[STAT_DEF]);
+        }
+        if (!state->guardSplit)
+            bp->spDefense = CalculateBattleStatFromBase(mon, STAT_SPDEF, bases[STAT_SPDEF]);
+    }
+    else
+    {
+        u32 attack = GetSpeciesBaseStat(bp->species, STAT_ATK);
+        u32 spAttack = GetSpeciesBaseStat(bp->species, STAT_SPATK);
+        if (!bp->splitAttack && attack >= spAttack)
+        {
+            u16 *physical = trick ? &bp->defense : &bp->attack;
+            *physical = CalculateBattleStatFromBase(mon, STAT_ATK, bases[STAT_ATK]);
+        }
+        if (!state->powerSplit && spAttack >= attack)
+            bp->spAttack = CalculateBattleStatFromBase(mon, STAT_SPATK, bases[STAT_SPATK]);
+    }
+}
+
+// The caller resolves eligibility and timing. Release an old mode before
+// changing genuine species, and before applying a different mode.
+bool32 ApplyVirtualModeStats(enum BattlerId battler, struct Pokemon *mon)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    u32 bases[NUM_STATS];
+    if (bp->volatiles.transformed || GetVirtualModeAbility(battler) != ABILITY_NONE
+     || !CalculateVirtualModeBases(bp->species, bp->ability, bases))
+        return FALSE;
+
+    SetVirtualModeStats(bp, &gBattleStruct->battlerState[battler], mon, bp->ability, bases);
+    gBattleStruct->battlerState[battler].virtualMode = bp->ability == ABILITY_ZEN_MODE ? VIRTUAL_ZEN : VIRTUAL_RAGE;
+    return TRUE;
+}
+
+bool32 ReleaseVirtualModeStats(enum BattlerId battler, struct Pokemon *mon)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    enum Ability ability = GetVirtualModeAbility(battler);
+    if (bp->volatiles.transformed || ability == ABILITY_NONE)
+        return FALSE;
+
+    u32 bases[NUM_STATS];
+    for (u32 stat = 0; stat < NUM_STATS; stat++)
+        bases[stat] = GetSpeciesBaseStat(bp->species, stat);
+    SetVirtualModeStats(bp, &gBattleStruct->battlerState[battler], mon, ability, bases);
+    ResetVirtualModeState(battler);
+    return TRUE;
+}
+
+// Native and virtual edges share the same return-only presentation path.
+// Nothing in either script can start another mode check before it returns.
+static void ShowHpMode(enum BattlerId battler, enum Ability ability, bool32 active, bool32 native)
+{
+    SortBattlersByRawSpeed(gBattlersByRawSpeed);
+    gBattleScripting.modeSavedPopup = gBattleScripting.abilityPopupOverwrite;
+    gBattleScripting.modeSavedBattler = gBattleScripting.battler;
+    gBattleScripting.modeSavedAbilityBattler = gBattlerAbility;
+    gBattleScripting.modeSavedMessage = gBattleCommunication[MULTISTRING_CHOOSER];
+    gBattleScripting.modeSavedFixedPopup = gBattleScripting.fixedPopup;
+
+    gBattleScripting.battler = gBattlerAbility = battler;
+    gBattleScripting.fixedPopup = FALSE;
+    gBattleScripting.abilityPopupOverwrite = gLastUsedAbility = ability;
+    gBattleCommunication[MULTISTRING_CHOOSER] = active ? B_MSG_ZEN_MODE_TRIGGERED : B_MSG_ZEN_MODE_ENDED;
+    if (gBattleMons[battler].ability == ability)
+        RecordAbilityBattle(battler, ability);
+    BattleScriptCall(native ? BattleScript_ZenMode : BattleScript_VirtualMode);
+}
+
+static enum Ability NativeHpMode(enum Species species)
+{
+    switch (species)
+    {
+    case SPECIES_DARMANITAN_STANDARD:
+    case SPECIES_DARMANITAN_ZEN:
+        return ABILITY_ZEN_MODE;
+    case SPECIES_DARMANITAN_GALAR_STANDARD:
+    case SPECIES_DARMANITAN_GALAR_ZEN:
+        return ABILITY_RAGE_MODE;
+    default:
+        return ABILITY_NONE;
+    }
+}
+
+// Only for a fresh party copy with settled entry HP. Never consult the
+// outgoing battler's split flags, mode ownership or temporary ability.
+bool32 ProjectFreshHpMode(struct BattlePokemon *candidate, struct Pokemon *mon, enum Ability ability)
+{
+    if (!IsHpModeAbility(ability) || candidate->volatiles.transformed
+     || !candidate->hp || 2u * candidate->hp > candidate->maxHP)
+        return FALSE;
+
+    if (NativeHpMode(candidate->species) == ability)
+    {
+        candidate->species = ability == ABILITY_ZEN_MODE ? SPECIES_DARMANITAN_ZEN : SPECIES_DARMANITAN_GALAR_ZEN;
+        SetInitialMonTypes(candidate);
+        candidate->attack = CalculateBattleStatFromBase(mon, STAT_ATK, GetSpeciesBaseStat(candidate->species, STAT_ATK));
+        candidate->defense = CalculateBattleStatFromBase(mon, STAT_DEF, GetSpeciesBaseStat(candidate->species, STAT_DEF));
+        candidate->speed = CalculateBattleStatFromBase(mon, STAT_SPEED, GetSpeciesBaseStat(candidate->species, STAT_SPEED));
+        candidate->spAttack = CalculateBattleStatFromBase(mon, STAT_SPATK, GetSpeciesBaseStat(candidate->species, STAT_SPATK));
+        candidate->spDefense = CalculateBattleStatFromBase(mon, STAT_SPDEF, GetSpeciesBaseStat(candidate->species, STAT_SPDEF));
+        return TRUE;
+    }
+
+    u32 bases[NUM_STATS];
+    if (!CalculateVirtualModeBases(candidate->species, ability, bases))
+        return FALSE;
+    const struct BattlerState fresh = {0};
+    SetVirtualModeStats(candidate, &fresh, mon, ability, bases);
+    AddModeType(candidate, ability);
+    return TRUE;
+}
+
+static bool32 ChangeNativeHpMode(enum BattlerId battler, enum Ability native, bool32 lost)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    enum Ability raw = bp->ability;
+    // On loss, request the regional Standard row even while HP remains low.
+    enum FormChanges method = lost ? FORM_CHANGE_BATTLE_SWITCH_OUT : FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END;
+    if (!TryBattleFormChange(battler, method, native))
+        return FALSE;
+
+    // Native form data must not replace a temporary ability.
+    bp->ability = raw;
+    return TRUE;
+}
+
+bool32 TryReconcileHpModes(void)
+{
+    if (gBattleOutcome)
+        return FALSE;
+
+    for (enum BattlerId battler = 0; battler < gBattlersCount; battler++)
+    {
+        struct BattlePokemon *bp = &gBattleMons[battler];
+        enum Ability previous = GetVirtualModeAbility(battler);
+        bool32 enhanced = bp->species == SPECIES_DARMANITAN_ZEN || bp->species == SPECIES_DARMANITAN_GALAR_ZEN;
+        if (!enhanced && previous == ABILITY_NONE && bp->ability != ABILITY_ZEN_MODE && bp->ability != ABILITY_RAGE_MODE)
+            continue;
+        if (!IsBattlerPresent(battler) || !bp->maxHP || bp->volatiles.transformed
+         || gSpecialStatuses[battler].queuedSwitch != NO_QUEUED_SWITCH)
+            continue;
+
+        // A native recalculation can update gLastUsedAbility via the party
+        // ability lookup. Save the caller's value before the form copy.
+        gBattleScripting.modeSavedAbility = gLastUsedAbility;
+        enum Ability ability = GetBattlerAbilityIgnoreMoldBreaker(battler);
+        enum Ability native = NativeHpMode(bp->species);
+        bool32 low = 2u * bp->hp <= bp->maxHP;
+        // Commit one edge before yielding. A new ability is evaluated on
+        // return, with the old virtual stats or canonical form already gone.
+        if (previous != ABILITY_NONE)
+        {
+            if (low && previous == ability && ability != native)
+                continue;
+            if (!ReleaseVirtualModeStats(battler, GetBattlerMon(battler)))
+                continue;
+            ShowHpMode(battler, previous, FALSE, FALSE);
+        }
+        else if (enhanced || (native != ABILITY_NONE && ability == native))
+        {
+            if (enhanced == (low && ability == native))
+                continue;
+            if (!ChangeNativeHpMode(battler, native, ability != native))
+                continue;
+            ShowHpMode(battler, native, !enhanced, TRUE);
+        }
+        else
+        {
+            if (!low || ability == ABILITY_NONE || !ApplyVirtualModeStats(battler, GetBattlerMon(battler)))
+                continue;
+            GrantVirtualModeType(battler, ability);
+            ShowHpMode(battler, ability, TRUE, FALSE);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static u32 CalculateHeroicStat(struct Pokemon *mon, enum Stat stat, u32 bonus)
 {
     return CalculateBattleStatFromBase(mon, stat, GetSpeciesBaseStat(GetMonData(mon, MON_DATA_SPECIES), stat) + bonus);
@@ -10096,6 +10472,13 @@ void ApplyZeroToHeroStats(enum BattlerId battler)
         CalculateHeroicStat(mon, STAT_SPDEF, bonuses[STAT_SPDEF]);
 }
 
+void ResetSplitStats(enum BattlerId battler)
+{
+    gBattleMons[battler].splitAttack = gBattleMons[battler].splitDefense = FALSE;
+    gBattleStruct->battlerState[battler].powerSplit = FALSE;
+    gBattleStruct->battlerState[battler].guardSplit = FALSE;
+}
+
 void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon *mon, bool32 updateSpeedStat)
 {
     gBattleMons[battler].level = GetMonData(mon, MON_DATA_LEVEL);
@@ -10109,8 +10492,8 @@ void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon 
     gBattleMons[battler].spDefense = GetMonData(mon, MON_DATA_SPDEF);
 
     ApplyZeroToHeroStats(battler);
-    // This engine refresh replaced any Guard Split values.
-    gBattleStruct->battlerState[battler].guardSplit = FALSE;
+    // A fresh stat copy has replaced both split pairs.
+    ResetSplitStats(battler);
     ApplyIceFaceStats(battler, mon, TRUE);
 }
 
@@ -10408,11 +10791,13 @@ void RemoveBattlerType(enum BattlerId battler, enum Type type)
         if (state->secondary == type)
             state->secondary = TYPE_MYSTERY;
     }
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 2; i++)
     {
-        if (*(u8 *)(&gBattleMons[battler].types[0] + i) == type)
-            *(u8 *)(&gBattleMons[battler].types[0] + i) = TYPE_MYSTERY;
+        if (gBattleMons[battler].types[i] == type)
+            gBattleMons[battler].types[i] = TYPE_MYSTERY;
     }
+    if (gBattleMons[battler].types[2] == type)
+        ReplaceAdditionalType(battler, TYPE_MYSTERY);
 }
 
 void SetShellSideArmCategory(void)

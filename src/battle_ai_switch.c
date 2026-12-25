@@ -70,9 +70,55 @@ static enum Ability GetPartyMonAbilityForSwitchCalc(enum BattlerId battler, enum
     return ability;
 }
 
-static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum PartySlot monIndex, struct Pokemon *mon)
+static bool32 CanProjectModeEntry(enum BattlerId battler)
+{
+    return IsAiBattlerAware(battler) && IsHpModeAbility(gAiLogicData->abilities[battler]);
+}
+
+// The simulated battler already occupies its own party slot. Settle entry
+// once, before changing species or types and before scoring either opponent.
+static bool32 SettleModeEntry(enum BattlerId battler, struct Pokemon *mon, bool32 revival)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    struct IncomingHealInfo heal;
+    GetIncomingHealInfo(battler, &heal);
+    if (revival)
+    {
+        bp->hp = max(1, bp->maxHP / 2);
+        bp->status1 = 0;
+    }
+    if (heal.healBeforeHazards)
+    {
+        bp->hp = bp->maxHP;
+        if (heal.curesStatus)
+            bp->status1 = 0;
+    }
+
+    SetBattlerStatusForSwitchin(battler);
+    u32 damage = GetSwitchinHazardsDamage(battler);
+    if (damage >= bp->hp)
+        return FALSE;
+
+    bp->hp -= damage;
+    if (heal.healAfterHazards)
+        bp->hp = bp->maxHP;
+    u32 recovery = GetSwitchinSingleUseItemHealing(battler, GetOppositeBattler(battler), bp->hp);
+    if (recovery)
+    {
+        bp->hp = min(bp->maxHP, bp->hp + recovery);
+        bp->item = gAiLogicData->items[battler] = ITEM_NONE;
+        gAiLogicData->holdEffects[battler] = HOLD_EFFECT_NONE;
+    }
+    ProjectFreshHpMode(bp, mon, gAiLogicData->abilities[battler]);
+    return TRUE;
+}
+
+static bool32 InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum PartySlot monIndex, struct Pokemon *mon, bool32 revival)
 {
     enum PartySlot storeCurrBattlerPartyIndex = gBattlerPartyIndexes[switchinBattler]; // Rage Fist fix
+    bool32 saved = gAiThinkingStruct->saved[switchinBattler].saved;
+    bool32 switching = gAiLogicData->switchInCalc;
+    bool32 survived = TRUE;
     PokemonToBattleMon(mon, &gBattleMons[switchinBattler]);
     gBattlerPartyIndexes[switchinBattler] = monIndex;
     CopyMonAbilityAndTypesToBattleMon(switchinBattler, mon);
@@ -99,11 +145,15 @@ static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum Par
     u32 switchinTerrain = AI_GetSwitchinTerrain(switchinBattler);
     SetBattlerVolatilesForSwitchin(switchinBattler, switchinWeather, switchinTerrain);
 
-    SetBattlerStatusForSwitchin(switchinBattler);
+    bool32 mode = CanProjectModeEntry(switchinBattler);
+    if (mode)
+        survived = SettleModeEntry(switchinBattler, mon, revival);
+    else
+        SetBattlerStatusForSwitchin(switchinBattler);
     gBattlerPartyIndexes[switchinBattler] = monIndex;
     gAiLogicData->switchInCalc = TRUE;
 
-    for (enum BattlerId battlerIndex = 0; battlerIndex < gBattlersCount; battlerIndex++)
+    for (enum BattlerId battlerIndex = 0; survived && battlerIndex < gBattlersCount; battlerIndex++)
     {
         // NOTE: at time of writing, no AI switch logic is dependent up battler -> ally and/or ally -> battler damage being updated 
         if (switchinBattler == battlerIndex || IsBattlerAlly(switchinBattler, battlerIndex) || !IsBattlerAlive(battlerIndex))
@@ -114,16 +164,25 @@ static void InitializeSwitchinCandidate(enum BattlerId switchinBattler, enum Par
             candidate->types[0] = GetSpeciesType(candidate->species, 0);
             candidate->types[1] = GetSpeciesType(candidate->species, 1);
         }
+        if (mode)
+        {
+            for (u32 stat = 0; stat < NUM_BATTLE_STATS; stat++)
+                candidate->statStages[stat] = DEFAULT_STAT_STAGE;
+        }
         SetBattlerStatStagesForSwitchin(switchinBattler, battlerIndex, switchinTerrain);
-        SetBattlerHPChangeForSwitch(switchinBattler, battlerIndex);
+        if (mode)
+            gAiLogicData->speedStats[switchinBattler] = GetBattlerTotalSpeedStat(switchinBattler, gAiLogicData->abilities[switchinBattler], gAiLogicData->holdEffects[switchinBattler]);
+        else
+            SetBattlerHPChangeForSwitch(switchinBattler, battlerIndex);
         ApplyForecastType(candidate->types, forecast);
         CalcBattlerAiMovesData(gAiLogicData, switchinBattler, battlerIndex, switchinWeather, switchinTerrain);
         CalcBattlerAiMovesData(gAiLogicData, battlerIndex, switchinBattler, switchinWeather, switchinTerrain);
     }
 
-    gAiLogicData->switchInCalc = FALSE;
+    gAiLogicData->switchInCalc = switching;
     gBattlerPartyIndexes[switchinBattler] = storeCurrBattlerPartyIndex;
-    gAiThinkingStruct->saved[switchinBattler].saved = FALSE;
+    gAiThinkingStruct->saved[switchinBattler].saved = saved;
+    return survived;
 }
 
 static u32 GetWishHealAmountForBattler(enum BattlerId battler)
@@ -1631,16 +1690,24 @@ static u32 GetSwitchinSingleUseItemHealing(enum BattlerId battler, enum BattlerI
      || (gAiLogicData->abilities[opposingBattler] == ABILITY_UNNERVE && GetItemPocket(aiItem) == POCKET_BERRIES))
         return itemHeal;
 
+    bool32 half = currentHP < maxHP / 2;
+    if (CanProjectModeEntry(battler))
+    {
+        if (gAiLogicData->holdEffects[battler] == HOLD_EFFECT_NONE)
+            return 0;
+        half = 2u * currentHP <= maxHP;
+    }
     switch (GetItemHoldEffect(aiItem))
     {
     case HOLD_EFFECT_RESTORE_HP:
-        if (currentHP < maxHP / 2)
+        if (half)
             itemHeal = GetItemHoldEffectParam(aiItem);
         break;
     case HOLD_EFFECT_RESTORE_PCT_HP:
-        if (currentHP < maxHP / 2)
+        if (half)
         {
-            itemHeal = maxHP / GetItemHoldEffectParam(aiItem);
+            itemHeal = CanProjectModeEntry(battler)
+                ? maxHP * GetItemHoldEffectParam(aiItem) / 100 : maxHP / GetItemHoldEffectParam(aiItem);
             if (itemHeal == 0)
                 itemHeal = 1;
         }
@@ -1682,7 +1749,8 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler)
         if (IsHazardOnSide(side, HAZARDS_STEELSURGE) && heldItemEffect != HOLD_EFFECT_HEAVY_DUTY_BOOTS)
             hazardDamage += GetStealthHazardDamage(TYPE_SIDE_HAZARD_SHARP_STEEL, battler);
         // Spikes
-        if (IsHazardOnSide(side, HAZARDS_SPIKES) && AI_IsBattlerGrounded(battler))
+        if (IsHazardOnSide(side, HAZARDS_SPIKES) && AI_IsBattlerGrounded(battler)
+         && !(CanProjectModeEntry(battler) && heldItemEffect == HOLD_EFFECT_HEAVY_DUTY_BOOTS))
         {
             spikesDamage = maxHP / ((5 - gSideTimers[GetBattlerSide(battler)].spikesAmount) * 2);
             if (spikesDamage == 0)
@@ -1690,7 +1758,7 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler)
             hazardDamage += spikesDamage;
         }
 
-        if (IsHazardOnSide(side, HAZARDS_TOXIC_SPIKES) && (!IS_BATTLER_ANY_TYPE(battler, TYPE_POISON, TYPE_STEEL)
+        if (!CanProjectModeEntry(battler) && IsHazardOnSide(side, HAZARDS_TOXIC_SPIKES) && (!IS_BATTLER_ANY_TYPE(battler, TYPE_POISON, TYPE_STEEL)
             && ability != ABILITY_IMMUNITY && ability != ABILITY_POISON_HEAL && ability != ABILITY_COMATOSE
             && status == 0
             && !(gSideStatuses[GetBattlerSide(battler)] & SIDE_STATUS_SAFEGUARD)
@@ -1947,15 +2015,72 @@ static u32 GetSwitchinStatusDamage(enum BattlerId battler)
     return statusDamage;
 }
 
+// Only distinct underlying slots participate. The caller supplies effective
+// types for ordinary Tera, which repeats the same type in every slot.
+static uq4_12_t MatchupAgainstMode(enum Type attack, const enum Type types[3])
+{
+    uq4_12_t result = GetTypeModifier(attack, types[0]);
+    if (types[1] != types[0])
+        result = uq4_12_multiply(result, GetTypeModifier(attack, types[1]));
+    if (types[2] != TYPE_MYSTERY && types[2] != TYPE_NONE && types[2] != types[0] && types[2] != types[1])
+        result = uq4_12_multiply(result, GetTypeModifier(attack, types[2]));
+    return result;
+}
+
+// The switch evaluator repeats a single known move. Estimate the opposite
+// HP band from that same roll, without running another random damage trial.
+// This is a ratio estimate for plain attacks, not a second move simulation.
+static s32 EstimateModeFollowup(const struct SwitchAiContext *context, enum Move move, s32 damage)
+{
+    enum BattlerId battler = context->battler;
+    struct BattlePokemon *first = &gBattleMons[battler];
+    if (damage <= 0 || move == MOVE_NONE || GetMoveEffect(move) != EFFECT_HIT
+     || gBattleStruct->gimmick.usableGimmick[context->opposingBattler] != GIMMICK_NONE)
+        return damage;
+
+    struct Pokemon *mon = &context->party[context->partyMonIndex];
+    struct BattlePokemon other = {0};
+    PokemonToBattleMon(mon, &other);
+    if (2u * first->hp > first->maxHP)
+    {
+        other.hp = first->maxHP / 2;
+        if (!ProjectFreshHpMode(&other, mon, gAiLogicData->abilities[battler]))
+            return damage;
+    }
+
+    bool32 physical = GetMoveCategory(move) == DAMAGE_CATEGORY_PHYSICAL;
+    if (gFieldStatuses & STATUS_FIELD_WONDER_ROOM)
+        physical = !physical;
+    u32 oldDef = physical ? first->defense : first->spDefense;
+    u32 newDef = physical ? other.defense : other.spDefense;
+    enum BattlerId attacker = context->opposingBattler;
+    enum Type type = GetDynamicMoveType(GetBattlerMon(attacker), move, attacker,
+        gAiLogicData->abilities[attacker], gAiLogicData->holdEffects[attacker], MON_IN_BATTLE);
+    u32 before = MatchupAgainstMode(type, first->types);
+    u32 after = MatchupAgainstMode(type, other.types);
+    enum PartySlot saved = gBattlerPartyIndexes[battler];
+    gBattlerPartyIndexes[battler] = context->partyMonIndex;
+    if (GetActiveGimmick(battler) == GIMMICK_TERA && GetBattlerTeraType(battler) != TYPE_STELLAR)
+        before = after = UQ_4_12(1.0);
+    gBattlerPartyIndexes[battler] = saved;
+    if (!before || !newDef)
+        return damage;
+    u32 scaled = ((u32)damage * oldDef + newDef / 2) / newDef;
+    return max(1u, (scaled * after + before / 2) / before);
+}
+
 // Gets number of hits to KO factoring in hazards, healing held items, status, weather, and incoming heals
 static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *context, enum Move move, const struct IncomingHealInfo *healInfo, u32 originalHp)
 {
     enum BattlerId battler = context->battler;
-    u32 hazardDamage = GetCandidateHazardsDamage(battler, context->partyMonIndex);
+    bool32 mode = CanProjectModeEntry(battler);
+    u32 hazardDamage = mode ? 0 : GetCandidateHazardsDamage(battler, context->partyMonIndex);
     u32 hazardCheckHp = healInfo->healBeforeHazards ? gBattleMons[battler].maxHP : gBattleMons[battler].hp;
     u32 startingHP;
 
-    if (healInfo->healAfterHazards)
+    if (mode)
+        startingHP = gBattleMons[battler].hp;
+    else if (healInfo->healAfterHazards)
     {
         // Heal happens after entry damage
         if (hazardDamage >= originalHp)
@@ -2001,6 +2126,7 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *co
     if (startingHP == 0)
         return 1;
 
+    s32 otherDamage = mode ? EstimateModeFollowup(context, move, damageTaken) : damageTaken;
     // Find hits to KO
     while (currentHP > 0)
     {
@@ -2008,16 +2134,22 @@ static u32 GetSwitchinHitsToKO(s32 damageTaken, const struct SwitchAiContext *co
         if (weatherImpact != 0 && weatherDuration == 0)
             weatherImpact = 0;
 
+        // Only a settled previous turn can change the next complete hit.
+        bool32 crossed = (2 * currentHP <= maxHP) != (2 * startingHP <= maxHP);
+        s32 hit = crossed ? otherDamage : damageTaken;
+        if (mode && crossed && hit + statusDamage + recurringDamage <= recurringHealing && weatherImpact <= 0)
+            return 0;
+
         // Take attack damage for the turn
         bool32 absorbed = shield && hitsToKO == 0;
         bool32 atFullHP = currentHP == maxHP;
         if (!absorbed)
-            currentHP -= damageTaken;
+            currentHP -= hit;
         else if (disguise)
             currentHP -= GetDisguiseCost(maxHP);
 
         // One shot prevention effects
-        if (!absorbed && damageTaken >= maxHP && atFullHP
+        if (!absorbed && hit >= maxHP && atFullHP
          && hitsToKO == (shield ? 1 : 0)
          && (heldItemEffect == HOLD_EFFECT_FOCUS_SASH || (!opponentCanBreakMold && GetConfig(B_STURDY) >= GEN_5 && ability == ABILITY_STURDY)))
             currentHP = 1;
@@ -2099,6 +2231,18 @@ uq4_12_t GetTypeMatchupAgainstTypes(enum BattlerId opposingBattler, enum Type de
 
 static uq4_12_t GetPartySlotTypeMatchup(enum BattlerId opposingBattler, enum BattlerId battler, enum PartySlot slot)
 {
+    if (CanProjectModeEntry(battler))
+    {
+        enum PartySlot active = gBattlerPartyIndexes[battler];
+        enum Type types[3];
+        gBattlerPartyIndexes[battler] = slot;
+        GetBattlerTypes(battler, FALSE, types);
+        gBattlerPartyIndexes[battler] = active;
+        // Retain the two attacking-type heuristic and its immunity floor.
+        u32 first = MatchupAgainstMode(gBattleMons[opposingBattler].types[0], types);
+        u32 second = MatchupAgainstMode(gBattleMons[opposingBattler].types[1], types);
+        return min((first ? first : UQ_4_12(0.1)) + (second ? second : UQ_4_12(0.1)), 0xFFFFu);
+    }
     if (gAiLogicData->abilities[battler] == ABILITY_MULTITYPE)
     {
         enum PartySlot active = gBattlerPartyIndexes[battler];
@@ -2346,13 +2490,15 @@ static enum PartySlot GetBestMonIntegrated(struct SwitchAiContext *switchContext
             continue;
         }
 
-        validMonIds |= (1u << monIndex);
         switchContext->partyMonIndex = monIndex;
-        InitializeSwitchinCandidate(switchContext->battler, monIndex, &switchContext->party[monIndex]);
+        if (!InitializeSwitchinCandidate(switchContext->battler, monIndex, &switchContext->party[monIndex], FALSE))
+            continue;
+        validMonIds |= (1u << monIndex);
 
-        u32 originalHp = gBattleMons[switchContext->battler].hp;
+        bool32 mode = CanProjectModeEntry(switchContext->battler);
+        u32 originalHp = mode ? GetMonData(&switchContext->party[monIndex], MON_DATA_HP) : gBattleMons[switchContext->battler].hp;
 
-        if (healInfo->healBeforeHazards)
+        if (!mode && healInfo->healBeforeHazards)
         {
             gBattleMons[switchContext->battler].hp = gBattleMons[switchContext->battler].maxHP;
             if (healInfo->curesStatus)
@@ -2593,6 +2739,7 @@ static enum PartySlot GetBestMonVanilla(struct SwitchAiContext *switchContext)
     enum PartySlot bestDamageId = PARTY_SLOT_NONE, aceMonId = PARTY_SLOT_NONE;
     u32 bestResist = UQ_4_12(2.0), typeMatchup, bestDamage = 0;
 
+    bool32 projectedMode = FALSE;
     // Save existing battler data
     struct AiLogicData *savedAiLogicData = AllocSaveAiLogicData();
     struct BattlePokemon *savedBattleMons = AllocSaveBattleMons();
@@ -2619,9 +2766,12 @@ static enum PartySlot GetBestMonVanilla(struct SwitchAiContext *switchContext)
             aceMonCount++;
             continue;
         }
-        validMonIds |= (1u << monIndex);
         switchContext->partyMonIndex = monIndex;
-        InitializeSwitchinCandidate(switchContext->battler, monIndex, &switchContext->party[monIndex]);
+        bool32 survived = InitializeSwitchinCandidate(switchContext->battler, monIndex, &switchContext->party[monIndex], FALSE);
+        projectedMode |= CanProjectModeEntry(switchContext->battler);
+        if (!survived)
+            continue;
+        validMonIds |= (1u << monIndex);
 
         // While not really invalid per se, not really wise to switch into this mon
         if (gAiLogicData->abilities[switchContext->battler] == ABILITY_TRUANT && IsTruantMonVulnerable(switchContext->battler, switchContext->opposingBattler))
@@ -2674,7 +2824,9 @@ static enum PartySlot GetBestMonVanilla(struct SwitchAiContext *switchContext)
     gBattleStruct->battlerState[switchContext->battler].notOnField = savedNotOnField;
     FreeRestoreAiLogicData(savedAiLogicData);
     FreeRestoreBattleMons(savedBattleMons);
-    SetBattlerAiData(switchContext->battler, gAiLogicData);
+    // Preserve the original knowledge and Speed cache across mode projections.
+    if (!projectedMode)
+        SetBattlerAiData(switchContext->battler, gAiLogicData);
 
     bool32 getRandom = (gAiThinkingStruct->aiFlags[switchContext->battler] & AI_FLAG_RANDOMIZE_SWITCHIN) ? TRUE : FALSE;
 
@@ -2790,6 +2942,7 @@ enum PartySlot AI_SelectRevivalBlessingMon(enum BattlerId battler)
         opposingBattler = GetOppositeBattler(battler);
     }
 
+    bool32 projectedMode = FALSE;
     // Save existing battler data
     struct AiLogicData *savedAiLogicData = AllocSaveAiLogicData();
     struct BattlePokemon *savedBattleMons = AllocSaveBattleMons();
@@ -2804,13 +2957,17 @@ enum PartySlot AI_SelectRevivalBlessingMon(enum BattlerId battler)
 
         bool32 isAceMon = IsAceMon(battler, monIndex);
 
-        InitializeSwitchinCandidate(battler, monIndex, &party[monIndex]);
-        gBattleMons[battler].hp = gBattleMons[battler].maxHP / 2; // Revival Blessing restores half HP
-        gBattleMons[battler].status1 = 0;
-
-        // Avoid reviving something that will immediately faint to hazards
-        if (GetCandidateHazardsDamage(battler, monIndex) >= gBattleMons[battler].hp)
+        bool32 survived = InitializeSwitchinCandidate(battler, monIndex, &party[monIndex], TRUE);
+        projectedMode |= CanProjectModeEntry(battler);
+        if (!survived)
             continue;
+        if (!CanProjectModeEntry(battler))
+        {
+            gBattleMons[battler].hp = gBattleMons[battler].maxHP / 2;
+            gBattleMons[battler].status1 = 0;
+            if (GetCandidateHazardsDamage(battler, monIndex) >= gBattleMons[battler].hp)
+                continue;
+        }
 
         s32 bestDamage = 0;
         for (u32 moveIndex = 0; moveIndex < MAX_MON_MOVES; moveIndex++)
@@ -2848,7 +3005,9 @@ enum PartySlot AI_SelectRevivalBlessingMon(enum BattlerId battler)
     gBattleStruct->battlerState[battler].notOnField = savedNotOnField;
     FreeRestoreAiLogicData(savedAiLogicData);
     FreeRestoreBattleMons(savedBattleMons);
-    SetBattlerAiData(battler, gAiLogicData);
+    // Preserve the original knowledge and Speed cache across mode projections.
+    if (!projectedMode)
+        SetBattlerAiData(battler, gAiLogicData);
 
     if (bestMonId == PARTY_SLOT_NONE)
         bestMonId = GetFirstFaintedPartyIndex(battler);

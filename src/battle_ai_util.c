@@ -984,7 +984,11 @@ struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId
     {
         enum Type types[3];
         AI_StoreBattlerTypes(battlerAtk, types);
+        // A candidate may use Protean in a slot whose live occupant owns
+        // a mode type. The simulated setter must not transfer that ownership.
+        enum VirtualModeState savedMode = gBattleStruct->battlerState[battlerAtk].virtualMode;
         ProteanTryChangeType(battlerAtk, aiData->abilities[battlerAtk], move, ctx.moveType);
+        gBattleStruct->battlerState[battlerAtk].virtualMode = savedMode;
 
         s32 fixedDamage = DoFixedDamageMoveCalc(&ctx);
         if (fixedDamage != INT32_MAX)
@@ -6135,13 +6139,13 @@ void AbilityChangeScore(enum BattlerId battlerAtk, enum BattlerId battlerDef, en
     enum Ability abilityDef = aiData->abilities[battlerDef];
     bool32 partnerHasBadAbility = FALSE;
     enum Ability partnerAbility = ABILITY_NONE;
-    bool32 attackerHasBadAbility = (gAbilitiesInfo[abilityAtk].aiRating < 0);
+    bool32 attackerHasBadAbility = !IsHpModeAbility(abilityAtk) && gAbilitiesInfo[abilityAtk].aiRating < 0;
     enum AIScore currentAbilityScore, transferredAbilityScore = NO_INCREASE;
 
     if (HasPartner(battlerAtk))
     {
         partnerAbility = aiData->abilities[GetPartnerBattler(battlerAtk)];
-        if (!(gAbilitiesInfo[partnerAbility].cantBeSuppressed) && (gAbilitiesInfo[partnerAbility].aiRating < 0))
+        if (!IsHpModeAbility(partnerAbility) && !(gAbilitiesInfo[partnerAbility].cantBeSuppressed) && (gAbilitiesInfo[partnerAbility].aiRating < 0))
             partnerHasBadAbility = TRUE;
     }
 
@@ -6202,6 +6206,15 @@ void AbilityChangeScore(enum BattlerId battlerAtk, enum BattlerId battlerDef, en
 
 enum AIScore BattlerBenefitsFromAbilityScore(enum BattlerId battler, enum Ability ability, struct AiLogicData *aiData)
 {
+    // Evaluate the proposed recipient, not the source's current bonuses.
+    if (IsHpModeAbility(ability))
+    {
+        const struct BattlePokemon *bp = &gBattleMons[battler];
+        if (bp->volatiles.transformed || !bp->hp || 2u * bp->hp > bp->maxHP)
+            return NO_INCREASE;
+        return DECENT_EFFECT;
+    }
+
     if (gAbilitiesInfo[ability].aiRating < 0)
         return WORST_EFFECT;
 

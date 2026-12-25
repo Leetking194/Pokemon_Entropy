@@ -185,3 +185,27 @@ DOUBLE_BATTLE_TEST("Trace respects the turn order")
         ABILITY_POPUP(opponentLeft, ABILITY_SAND_STREAM);
     }
 }
+
+SINGLE_BATTLE_TEST("Trace copies both regional Darmanitan abilities")
+{
+    enum Species species;
+    enum Ability ability;
+    PARAMETRIZE { species = SPECIES_DARMANITAN;       ability = ABILITY_ZEN_MODE; }
+    PARAMETRIZE { species = SPECIES_DARMANITAN_GALAR; ability = ABILITY_RAGE_MODE; }
+
+    GIVEN {
+        PLAYER(SPECIES_RALTS) { Ability(ABILITY_TRACE); }
+        OPPONENT(species) { Ability(ability); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, MOVE_CELEBRATE); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_TRACE);
+        if (ability == ABILITY_RAGE_MODE)
+            MESSAGE("It traced the opposing Darmanitan's Rage Mode!");
+        else
+            MESSAGE("It traced the opposing Darmanitan's Zen Mode!");
+    } THEN {
+        EXPECT_EQ(player->ability, ability);
+        EXPECT_EQ(opponent->ability, ability);
+    }
+}

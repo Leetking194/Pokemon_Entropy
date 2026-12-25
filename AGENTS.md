@@ -59,10 +59,29 @@ Record unexpected and known failures, compiler warnings, memory usage, and
 ROM size where relevant. Only report tests as passing after executing them
 successfully. Leave manual emulator testing to the project director.
 
-During initial manual QA setup, give each test Pokémon a powerful, reliable
-multi-hit move whenever the controlled test leaves a move slot free. Reserve
-it for cleanup unless the test calls for it. Against Roxanne, use it to finish
-Nosepass through Sturdy. A dedicated cleanup Pokémon is optional.
+Before large builds check free bytes and inodes on the project filesystem
+and /tmp, available RAM and swap. Prefer fresh isolated project workspaces
+and project-local TMPDIR. Preserve existing builds, archives and failure
+evidence. Do not clean or relocate them without director approval.
+
+### Clean isolated builds
+
+A clean dependency scan can miss the generated mining headers. In the
+isolated root generate them explicitly before the build. Use TEST=1 for
+tests or TEST=0 for production, matching the subsequent build.
+
+```sh
+make -j12 TEST=1 src/data/mining_minigame/enums.h \
+  src/data/mining_minigame/objects.h src/data/mining_minigame/tile_data.h
+```
+
+If the scan already missed them, preserve the failed log, generate the
+headers and run `touch -c src/mining_minigame.c` **only in that isolated
+copy** to refresh dependency discovery. From that root run
+`sha256sum --quiet -c "$evidence/source-inputs.sha256"` against the original
+pre-build input manifest in the external evidence directory. Stop on any
+byte mismatch. Resume the matching build with a fresh log and repeat the
+input check. Step 204F verified this recovery for both configurations.
 
 ## Manual QA scope
 
@@ -79,21 +98,38 @@ observation before moving on.
   reproductions wherever practical. Passing graphics buffer checks alone
   cannot establish what appears on screen.
 - Use permanent automated tests for exact arithmetic, detailed lifecycle
-  permutations, multiple battler positions, AI behavior, generation-specific
+  permutations, internal state, multiple battler positions, AI behavior, generation-specific
   rules and unchanged systems that already passed validation. Keep all
   automated regression requirements in force.
 - After a correction, retest the affected behavior and any interactions at
   risk. Carry forward unrelated manual passes. Reuse a suitable authorized
   QA build when it contains the changes under test and avoid extra builds
   that would add no meaningful coverage.
+- On a dedicated disposable save, prefer running from a trainer battle
+  once required observations are complete. The director confirmed this
+  counts as a loss and returns the player to a Pokémon Center with a
+  healed party. Account for loss-related side effects and restore any
+  intentionally weakened fixture HP before the next relevant subtest.
+  Wait for required opponent replacements, victories or other outcome
+  checks before ending the battle.
+- Include a reliable powerful cleanup move when opponents must be defeated
+  for the test. Against Roxanne, a multihit move can finish Nosepass
+  despite Sturdy. Other fixtures can leave those slots free.
+- A007 covered six scenarios in 28 subtests on one disposable build with
+  zero observed defects. See [Zen Mode and Rage Mode](docs/zen-rage-mode.md).
 
 ## Ability and gimmick QA
 
-- Prefer the external QA Builder v2 for authorized disposable ability QA.
-  Read `~/projects/rom-builds/qa-builder-v2/README.txt`. Keep `a005.json` and
+- Use the verified external QA Builder v2.1 for A007. Keep v2, its
+  historical fixtures and outputs intact.
+  Read `~/projects/rom-builds/qa-builder-v2.1/README.txt`. Keep `a005.json` and
   the validated A005 QA1 output intact. Prepare a separate external JSON
   configuration for each new roster. From the verified project root run
-  `python3 -B ~/projects/rom-builds/qa-builder-v2/build-qa-v2.py CONFIG_JSON NEW_EXTERNAL_DIRECTORY`.
+  the following with `--check` first, then without it for an authorized
+  build using a different fresh directory.
+  `python3 -B ~/projects/rom-builds/qa-builder-v2.1/build-qa-v2.py CONFIG_JSON NEW_EXTERNAL_DIRECTORY`.
+  Check-only addresses are predictions. Use only final linked symbols
+  for patching. See the [reviewed reference profiles](docs/zen-rage-mode.md#disposable-qa).
   Check the linked manifest against the approved party, Box 14 slots, stock,
   optional keys and expected abilities. Both builders include tracked working
   edits and reject untracked nonignored inputs.
