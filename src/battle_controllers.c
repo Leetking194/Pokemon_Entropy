@@ -8,6 +8,7 @@
 #include "battle_gfx_sfx_util.h"
 #include "battle_interface.h"
 #include "battle_message.h"
+#include "battle_set_effect.h"
 #include "battle_setup.h"
 #include "battle_tv.h"
 #include "cable_club.h"
@@ -997,12 +998,20 @@ void BtlController_EmitMoveAnimation(enum BattlerId battler, u32 bufferId, enum 
     gBattleResources->transferBuffer[15] = 0;
 
     struct LinkBattleAnim anim = {0};
-    anim.isTransformedMonShiny = gBattleMons[battler].volatiles.isTransformedMonShiny;
-    anim.transformedMonPID  = gBattleMons[battler].volatiles.transformedMonPID;
+    // Manual Transform animates before its battle snapshot exists.
+    if (move == MOVE_TRANSFORM)
+    {
+        anim.transformedMonPID = gBattleMons[gBattlerTarget].personality;
+        anim.isTransformedMonShiny = IsTransformShiny(battler, gBattlerTarget);
+    }
+    else
+    {
+        anim.transformedMonPID = gBattleMons[battler].volatiles.transformedMonPID;
+        anim.isTransformedMonShiny = gBattleMons[battler].volatiles.isTransformedMonShiny;
+    }
     anim.rolloutTimer  = gBattleMons[battler].volatiles.rolloutTimer;
     anim.furyCutterCounter  = gBattleMons[battler].volatiles.furyCutterCounter;
     anim.syrupBombIsShiny = gBattleMons[battler].volatiles.syrupBombIsShiny;
-    anim.isTransformedMonShiny = gBattleMons[battler].volatiles.isTransformedMonShiny;
     anim.stockpileCounter = gBattleMons[battler].volatiles.stockpileCounter;
     memcpy(&gBattleResources->transferBuffer[16], &anim, sizeof(struct LinkBattleAnim));
 

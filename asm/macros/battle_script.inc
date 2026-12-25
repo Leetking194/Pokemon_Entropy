@@ -1372,6 +1372,11 @@
 	.byte \battler
 	.endm
 
+	.macro skillswapabilities battler:req
+	callnative BS_SkillSwapAbilities
+	.byte \battler
+	.endm
+
 	.macro effectsafterformchange
 	callnative BS_EffectsAfterFormChange
 	.endm

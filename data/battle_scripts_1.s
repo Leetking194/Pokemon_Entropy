@@ -600,8 +600,8 @@ BattleScript_MoveEffectSkillSwapAfterAbilityPopUp::
 	printstring STRINGID_PKMNSWAPPEDABILITIES
 	waitmessage B_WAIT_TIME_LONG
 .if B_SKILL_SWAP >= GEN_4
-	switchinabilities BS_ATTACKER
-	switchinabilities BS_EFFECT_BATTLER
+	skillswapabilities BS_ATTACKER
+	skillswapabilities BS_EFFECT_BATTLER
 .endif
 	return
 
@@ -3799,6 +3799,7 @@ BattleScript_SwitchInNeutralizingGas::
 	printfromtable gSwitchInAbilityStringIds
 	waitmessage B_WAIT_TIME_LONG
 	call BattleScript_TryIllusionOff
+	call BattleScript_TryRevertWeatherForms
 	return
 
 BattleScript_ActivateAsOne::
@@ -3830,10 +3831,19 @@ BattleScript_FriskActivates::
 BattleScript_ImposterActivates::
 	call BattleScript_AbilityPopUp
 	transformdataexecution
+	jumpifbyte CMP_EQUAL, cMULTISTRING_CHOOSER, B_MSG_TRANSFORM_FAILED, BattleScript_ImposterEnd
+	@ Transform's controller reads the move battlers after the animation is queued.
+	saveattacker
+	savetarget
+	copybyte gBattlerAttacker, gEffectBattler
+	copybyte gBattlerTarget, sBATTLER
 	playmoveanimation MOVE_TRANSFORM
 	waitanimation
+	restoretarget
+	restoreattacker
 	printstring STRINGID_IMPOSTERTRANSFORM
 	waitmessage B_WAIT_TIME_LONG
+BattleScript_ImposterEnd:
 	return
 
 BattleScript_HurtAttacker:

@@ -1,6 +1,8 @@
 #include "global.h"
 #include "test/battle.h"
 #include "battle_ai_util.h"
+#include "battle_ai_record.h"
+#include "battle_util.h"
 
 AI_SINGLE_BATTLE_TEST("AI prefers Bubble over Water Gun if it's slower")
 {
@@ -1792,3 +1794,251 @@ AI_SINGLE_BATTLE_TEST("Spite: AI will prioritise Spite over best damage move on 
 }
 
 TO_DO_BATTLE_TEST("AI doesn't see stomping tantrum as boosted for switch AI if its last move before fainting failed");
+
+SINGLE_BATTLE_TEST("AI ability suppression: Gastro Acid masks a known Skill Swap without erasing it")
+{
+    bool32 suppress;
+    PARAMETRIZE { suppress = TRUE; }
+    PARAMETRIZE { suppress = FALSE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        if (suppress)
+            TURN { MOVE(opponent, MOVE_GASTRO_ACID); }
+    } THEN {
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), suppress ? ABILITY_NONE : ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), GetBattlerAbility(B_BATTLER_0));
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: known Mega and G-Max replacements supersede Skill Swap")
+{
+    bool32 mega, expire = FALSE;
+    PARAMETRIZE { mega = TRUE; }
+    PARAMETRIZE { mega = FALSE; }
+    PARAMETRIZE { mega = FALSE; expire = TRUE; }
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE | AI_FLAG_OMNISCIENT);
+        PLAYER(SPECIES_CHARIZARD) {
+            Ability(ABILITY_BLAZE);
+            if (mega) {
+                Item(ITEM_CHARIZARDITE_X);
+                FormAbility(SPECIES_CHARIZARD_MEGA_X, ABILITY_TOUGH_CLAWS);
+            } else {
+                GigantamaxFactor(TRUE);
+                FormAbility(SPECIES_CHARIZARD_GMAX, ABILITY_SOLAR_POWER);
+            }
+            Moves(MOVE_SKILL_SWAP, MOVE_CELEBRATE);
+        }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: mega ? GIMMICK_MEGA : GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(player->species, mega ? SPECIES_CHARIZARD_MEGA_X : expire ? SPECIES_CHARIZARD : SPECIES_CHARIZARD_GMAX);
+        EXPECT_EQ(player->ability, mega ? ABILITY_TOUGH_CLAWS : expire ? ABILITY_BLAZE : ABILITY_SOLAR_POWER);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), player->ability);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: hidden G-Max replacement uses prediction instead of an obsolete swap")
+{
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE);
+        PLAYER(SPECIES_CHARIZARD) {
+            Ability(ABILITY_BLAZE);
+            GigantamaxFactor(TRUE);
+            FormAbility(SPECIES_CHARIZARD_GMAX, ABILITY_DAMP);
+            Moves(MOVE_SKILL_SWAP, MOVE_CELEBRATE);
+        }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_CHARIZARD_GMAX);
+        EXPECT_EQ(player->ability, ABILITY_DAMP);
+        enum Ability prediction = AI_DecideKnownAbilityForTurn(B_BATTLER_0);
+        EXPECT(prediction == ABILITY_BLAZE || prediction == ABILITY_SOLAR_POWER);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: sunny damage estimates lose both Flower Gift modifiers under Gastro Acid", u16 attack, u16 defense)
+{
+    bool32 suppress;
+    PARAMETRIZE { suppress = FALSE; }
+    PARAMETRIZE { suppress = TRUE; }
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE | AI_FLAG_OMNISCIENT);
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); Moves(MOVE_SKILL_SWAP, MOVE_SUNNY_DAY, MOVE_SCRATCH); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); Moves(suppress ? MOVE_GASTRO_ACID : MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_SUNNY_DAY); }
+        TURN { MOVE(player, MOVE_SCRATCH); }
+    } THEN {
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), suppress ? ABILITY_NONE : ABILITY_FLOWER_GIFT);
+        EXPECT(GetWeather() & B_WEATHER_SUN);
+        uq4_12_t effectiveness;
+        struct SimulatedDamage attack = AI_CalcDamageSaveBattlers(MOVE_SCRATCH, B_BATTLER_0, B_BATTLER_1, &effectiveness, GIMMICK_NONE, GIMMICK_NONE);
+        results[i].attack = attack.maximum;
+        results[i].defense = AI_CalcDamageSaveBattlers(MOVE_SWIFT, B_BATTLER_1, B_BATTLER_0, &effectiveness, GIMMICK_NONE, GIMMICK_NONE).maximum;
+        u32 dealt = opponent->maxHP - opponent->hp;
+        EXPECT_GT(results[i].defense, 0);
+        EXPECT_LE(attack.minimum, dealt);
+        EXPECT_LE(dealt, attack.maximum);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+    } FINALLY {
+        EXPECT_MUL_EQ(results[1].attack, UQ_4_12(1.5), results[0].attack);
+        EXPECT_MUL_EQ(results[0].defense, UQ_4_12(1.5), results[1].defense);
+    }
+}
+
+SINGLE_BATTLE_TEST("AI ability suppression: Neutralizing Gas masks a swap until departure, respecting a later Shield")
+{
+    bool32 leave = FALSE, shield = FALSE;
+    PARAMETRIZE {}
+    PARAMETRIZE { leave = TRUE; }
+    PARAMETRIZE { shield = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+        OPPONENT(SPECIES_WEEZING) { Ability(ABILITY_NEUTRALIZING_GAS); }
+        OPPONENT(SPECIES_WYNAUT) { Item(ITEM_ABILITY_SHIELD); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        if (shield) {
+            TURN { SWITCH(opponent, 2); }
+            TURN { MOVE(opponent, MOVE_TRICK); }
+        }
+        TURN { SWITCH(opponent, 1); }
+        if (leave)
+            TURN { SWITCH(opponent, 0); }
+    } THEN {
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(player->item, shield ? ITEM_ABILITY_SHIELD : ITEM_NONE);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), leave || shield ? ABILITY_FLOWER_GIFT : ABILITY_NONE);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), GetBattlerAbility(B_BATTLER_0));
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: assigned Flower Gift follows Gastro Acid and Ability Shield")
+{
+    bool32 shield;
+    PARAMETRIZE { shield = FALSE; }
+    PARAMETRIZE { shield = TRUE; }
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE | AI_FLAG_ABILITY_OMNISCIENCE);
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FLOWER_GIFT); Item(shield ? ITEM_ABILITY_SHIELD : ITEM_NONE); }
+        OPPONENT(SPECIES_WOBBUFFET) { Moves(MOVE_GASTRO_ACID); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_NONE);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), shield ? ABILITY_FLOWER_GIFT : ABILITY_NONE);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), GetBattlerAbility(B_BATTLER_0));
+    }
+}
+
+SINGLE_BATTLE_TEST("AI ability suppression: ordinary Max keeps a swap and accepts Simple Beam before expiry")
+{
+    bool32 overwrite;
+    PARAMETRIZE { overwrite = FALSE; }
+    PARAMETRIZE { overwrite = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); }
+        if (overwrite) {
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, MOVE_SIMPLE_BEAM); }
+            TURN { MOVE(player, MOVE_SCRATCH); }
+        }
+    } THEN {
+        EXPECT_EQ(player->ability, overwrite ? ABILITY_SIMPLE : ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), player->ability);
+    }
+}
+
+SINGLE_BATTLE_TEST("AI ability suppression: Transform and Imposter copies are masked by Gastro Acid")
+{
+    bool32 imposter, suppress;
+    PARAMETRIZE { imposter = FALSE; suppress = FALSE; }
+    PARAMETRIZE { imposter = FALSE; suppress = TRUE; }
+    PARAMETRIZE { imposter = TRUE;  suppress = FALSE; }
+    PARAMETRIZE { imposter = TRUE;  suppress = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(imposter ? ABILITY_IMPOSTER : ABILITY_LIMBER); Moves(MOVE_TRANSFORM, MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_GARCHOMP) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_GASTRO_ACID, MOVE_CELEBRATE); }
+    } WHEN {
+        if (!imposter)
+            TURN { MOVE(player, MOVE_TRANSFORM); }
+        TURN { MOVE(opponent, suppress ? MOVE_GASTRO_ACID : MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT(player->volatiles.transformed);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), suppress ? ABILITY_NONE : ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(AI_DecideKnownAbilityForTurn(B_BATTLER_0), GetBattlerAbility(B_BATTLER_0));
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: player ability and held item knowledge remain independent")
+{
+    u64 flags;
+    PARAMETRIZE { flags = 0; }
+    PARAMETRIZE { flags = AI_FLAG_ASSUME_STAB; }
+    PARAMETRIZE { flags = AI_FLAG_WEIGH_ABILITY_PREDICTION; }
+    PARAMETRIZE { flags = AI_FLAG_ABILITY_OMNISCIENCE; }
+    PARAMETRIZE { flags = AI_FLAG_ITEM_OMNISCIENCE; }
+    PARAMETRIZE { flags = AI_FLAG_OMNISCIENT; }
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE | flags);
+        // An off-table ability distinguishes knowledge from a lucky slot guess.
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); Item(ITEM_EXPERT_BELT); Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_WOBBUFFET) { Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        bool32 knowsAbility = (flags & (AI_FLAG_OMNISCIENT | AI_FLAG_ABILITY_OMNISCIENCE)) != 0;
+        bool32 knowsItem = (flags & (AI_FLAG_OMNISCIENT | AI_FLAG_ITEM_OMNISCIENCE)) != 0;
+        enum Ability prediction = AI_DecideKnownAbilityForTurn(B_BATTLER_0);
+        if (knowsAbility)
+            EXPECT_EQ(prediction, ABILITY_DAMP);
+        else
+            EXPECT(prediction == ABILITY_SAND_VEIL || prediction == ABILITY_ROUGH_SKIN);
+        EXPECT_EQ(AI_DecideHoldEffectForTurn(B_BATTLER_0), knowsItem ? HOLD_EFFECT_EXPERT_BELT : HOLD_EFFECT_NONE);
+        // Ai_InitPartyStruct preloads party data, not the test-forced battle ability.
+        EXPECT_EQ(GetRecordedPartyMonData(B_BATTLER_0)->ability, knowsAbility ? GetMonAbility(&gParties[B_TRAINER_PLAYER][0]) : ABILITY_NONE);
+        EXPECT_EQ(GetRecordedPartyMonData(B_BATTLER_0)->holdEffect, knowsItem ? HOLD_EFFECT_EXPERT_BELT : HOLD_EFFECT_NONE);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("AI ability suppression: Mold Breaker remains move-specific and respects the negation handicap")
+{
+    bool32 handicap;
+    PARAMETRIZE { handicap = FALSE; }
+    PARAMETRIZE { handicap = TRUE; }
+    GIVEN {
+        AI_FLAGS(AI_FLAG_CHECK_BAD_MOVE | AI_FLAG_ABILITY_OMNISCIENCE | (handicap ? AI_FLAG_NEGATE_UNAWARE : 0));
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_MOLD_BREAKER); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        enum Ability known = AI_DecideKnownAbilityForTurn(B_BATTLER_0);
+        EXPECT_EQ(known, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(DoesBattlerIgnoreAbilityChecks(B_BATTLER_1, ABILITY_MOLD_BREAKER, MOVE_SWIFT), !handicap);
+        EXPECT_EQ(AI_GetMoldBreakerSanitizedAbility(B_BATTLER_1, ABILITY_MOLD_BREAKER, known, HOLD_EFFECT_NONE, MOVE_SWIFT), ABILITY_NONE);
+        EXPECT_EQ(AI_GetMoldBreakerSanitizedAbility(B_BATTLER_1, ABILITY_MOLD_BREAKER, known, HOLD_EFFECT_ABILITY_SHIELD, MOVE_SWIFT), ABILITY_FLOWER_GIFT);
+    }
+}

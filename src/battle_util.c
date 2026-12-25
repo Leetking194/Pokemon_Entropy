@@ -4724,6 +4724,12 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 if (battler == battlerDef || GetBattlerHoldEffectIgnoreAbility(battlerDef) == HOLD_EFFECT_ABILITY_SHIELD)
                     continue;
                 ResetTruantToggleOnAbilitySuppression(battlerDef);
+                // A reverted weather form can activate again when Gas ends in the same weather.
+                // Ice Face must keep its once-per-storm marker.
+                if (B_WEATHER_FORMS >= GEN_5
+                 && (gBattleMons[battlerDef].ability == ABILITY_FLOWER_GIFT || gBattleMons[battlerDef].ability == ABILITY_FORECAST)
+                 && CanBattlerFormChange(battlerDef, FORM_CHANGE_BATTLE_WEATHER))
+                    gBattleMons[battlerDef].volatiles.weatherAbilityDone = FALSE;
                 RemoveRuinAbilityFlags(battlerDef);
                 if (gBattleStruct->forecast[battlerDef].weather && GetActiveGimmick(battlerDef) != GIMMICK_TERA)
                     RestoreForecastTypes(battlerDef);
@@ -4876,7 +4882,9 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
              && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_WEATHER, gLastUsedAbility))
             {
                 gBattleScripting.battler = battler;
-                gBattleMons[battler].volatiles.weatherAbilityDone = TRUE;
+                // A fallback under Air Lock or Cloud Nine leaves the current weather
+                // available for reactivation. Expiry and Ice Face recovery still count.
+                gBattleMons[battler].volatiles.weatherAbilityDone = (weather == gBattleWeather);
                 BattleScriptCall(BattleScript_BattlerFormChangeWithString);
                 effect++;
             }
@@ -7048,6 +7056,15 @@ static inline uq4_12_t ApplyDefensiveBadgeBoost(uq4_12_t modifier, enum BattlerI
     return modifier;
 }
 
+// The caller has already checked the provider's effective ability. Use the
+// damage context for both live weather and AI switch-in projections.
+static inline bool32 CanApplyFlowerGift(const struct DamageContext *ctx, enum BattlerId provider)
+{
+    return IsBattlerAlive(provider)
+        && (ctx->weather & B_WEATHER_SUN)
+        && ctx->holdEffects[provider] != HOLD_EFFECT_UTILITY_UMBRELLA;
+}
+
 static inline u32 CalcAttackStat(struct DamageContext *ctx)
 {
     u8 atkStage;
@@ -7181,8 +7198,7 @@ static inline u32 CalcAttackStat(struct DamageContext *ctx)
         }
         break;
     case ABILITY_FLOWER_GIFT:
-        if (gBattleMons[battlerAtk].species == SPECIES_CHERRIM_SUNSHINE
-         && IsBattlerWeatherAffected(ctx->holdEffects[ctx->battlerAtk], ctx->weather, B_WEATHER_SUN) && IsBattleMovePhysical(move))
+        if (CanApplyFlowerGift(ctx, battlerAtk) && IsBattleMovePhysical(move))
             modifier = uq4_12_multiply_half_down(modifier, UQ_4_12(1.5));
         break;
     case ABILITY_HUSTLE:
@@ -7272,7 +7288,7 @@ static inline u32 CalcAttackStat(struct DamageContext *ctx)
     switch (ctx->abilities[GetPartnerBattler(battlerAtk)])
     {
     case ABILITY_FLOWER_GIFT:
-        if (gBattleMons[GetPartnerBattler(battlerAtk)].species == SPECIES_CHERRIM_SUNSHINE && IsBattlerWeatherAffected(ctx->holdEffects[GetPartnerBattler(battlerAtk)], ctx->weather, B_WEATHER_SUN) && IsBattleMovePhysical(move))
+        if (CanApplyFlowerGift(ctx, GetPartnerBattler(battlerAtk)) && IsBattleMovePhysical(move))
             modifier = uq4_12_multiply_half_down(modifier, UQ_4_12(1.5));
         break;
     default:
@@ -7427,7 +7443,7 @@ static inline u32 CalcDefenseStat(struct DamageContext *ctx)
         }
         break;
     case ABILITY_FLOWER_GIFT:
-        if (gBattleMons[battlerDef].species == SPECIES_CHERRIM_SUNSHINE && IsBattlerWeatherAffected(ctx->holdEffects[ctx->battlerDef], ctx->weather, B_WEATHER_SUN) && !usesDefStat)
+        if (CanApplyFlowerGift(ctx, battlerDef) && !usesDefStat)
             modifier = uq4_12_multiply_half_down(modifier, UQ_4_12(1.5));
         break;
     case ABILITY_PROTOSYNTHESIS:
@@ -7446,8 +7462,7 @@ static inline u32 CalcDefenseStat(struct DamageContext *ctx)
     switch (ctx->abilities[GetPartnerBattler(battlerDef)])
     {
     case ABILITY_FLOWER_GIFT:
-        if (gBattleMons[GetPartnerBattler(battlerDef)].species == SPECIES_CHERRIM_SUNSHINE
-         && IsBattlerWeatherAffected(ctx->holdEffects[GetPartnerBattler(battlerDef)], ctx->weather, B_WEATHER_SUN) && !usesDefStat)
+        if (CanApplyFlowerGift(ctx, GetPartnerBattler(battlerDef)) && !usesDefStat)
             modifier = uq4_12_multiply_half_down(modifier, UQ_4_12(1.5));
         break;
     default:
@@ -8991,7 +9006,9 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         // Cleanup also queries normal forms, even when no ability fired.
         if (gBattleMons[battler].species == SPECIES_CASTFORM_NORMAL && ability != ABILITY_FORECAST)
             return FALSE;
-        if (ability == ABILITY_FORECAST && GetBaseSpecies(gBattleMons[battler].species) != SPECIES_CASTFORM)
+        // Modern rows enforce their own ability and must allow a Sunshine
+        // Cherrim that acquired Forecast to revert before adapting its type.
+        if (B_WEATHER_FORMS < GEN_5 && ability == ABILITY_FORECAST && GetBaseSpecies(gBattleMons[battler].species) != SPECIES_CASTFORM)
             return FALSE;
     }
 
@@ -9030,6 +9047,10 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         enum Type addedType = gBattleMons[battler].types[2];
         gBattleStruct->forecast[battler] = (struct ForecastState){0};
         RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX, TRUE);
+        // Weather changes must not replace an exchanged ability with the
+        // party slot's ability. Suppression is still evaluated separately.
+        if (method == FORM_CHANGE_BATTLE_WEATHER && gBattleMons[battler].volatiles.overwrittenAbility)
+            gBattleMons[battler].ability = oldAbility;
 
         // Carry an ongoing adaptation onto fresh form types without replaying
         // the popup. New activations are handled by the form's normal script.

@@ -2699,6 +2699,11 @@ bool32 CanTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
           || gBattleStruct->illusion[battlerDef].state == ILLUSION_ON);
 }
 
+bool32 IsTransformShiny(enum BattlerId battlerAtk, enum BattlerId battlerDef)
+{
+    return gBattleMons[GetConfig(B_TRANSFORM_SHINY) >= GEN_4 ? battlerDef : battlerAtk].isShiny;
+}
+
 void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
 {
     u8 *battleMonAttacker;
@@ -2714,11 +2719,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     gBattleMons[battlerAtk].volatiles.disableTimer = 0;
     gBattleMons[battlerAtk].volatiles.transformedMonSpecies = gBattleMons[battlerAtk].species;
     gBattleMons[battlerAtk].volatiles.transformedMonPID = gBattleMons[battlerDef].personality;
-
-    if (B_TRANSFORM_SHINY >= GEN_4)
-        gBattleMons[battlerAtk].volatiles.isTransformedMonShiny = gBattleMons[battlerDef].isShiny;
-    else
-        gBattleMons[battlerAtk].volatiles.isTransformedMonShiny = gBattleMons[battlerAtk].isShiny;
+    gBattleMons[battlerAtk].volatiles.isTransformedMonShiny = IsTransformShiny(battlerAtk, battlerDef);
 
     gBattleMons[battlerAtk].volatiles.mimickedMoves = 0;
     gBattleMons[battlerAtk].volatiles.usedMoves = 0;

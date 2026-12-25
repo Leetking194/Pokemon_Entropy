@@ -6148,13 +6148,11 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
                 targetSpecies = formChanges[i].targetSpecies;
             break;
         case FORM_CHANGE_BATTLE_WEATHER:
-            // Check if there is a required ability and if the battler's ability does not match it
-            // or is suppressed. If so, revert to the no weather form.
-            if (formChanges[i].param2
-                && ctx.ability != formChanges[i].param2
-                && formChanges[i].param1 == B_WEATHER_NONE)
+            // A missing or suppressed ability permits only the fallback row.
+            if (formChanges[i].param2 && ctx.ability != formChanges[i].param2)
             {
-                targetSpecies = formChanges[i].targetSpecies;
+                if (formChanges[i].param1 == B_WEATHER_NONE)
+                    targetSpecies = formChanges[i].targetSpecies;
             }
             // We need to revert the weather form if the field is under Air Lock, too.
             else if (!HasWeatherEffect() && formChanges[i].param1 == B_WEATHER_NONE)
