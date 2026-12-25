@@ -897,6 +897,7 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
     enum Species targetSpecies;
     enum BattlerPosition position;
     bool32 isShiny;
+    bool32 refreshTransform = FALSE;
     const void *src;
     const u16 *paletteData;
     struct Pokemon *monAtk = GetBattlerMon(battlerAtk);
@@ -918,6 +919,7 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
     else
     {
         position = GetBattlerPosition(battlerAtk);
+        refreshTransform = changeType == SPECIES_GFX_CHANGE_FORM_CHANGE && gBattleMons[battlerAtk].volatiles.transformed;
         if (changeType == SPECIES_GFX_CHANGE_TRANSFORM)
         {
             // Get base form if its currently Gigantamax
@@ -927,23 +929,25 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
                 targetSpecies = GetIllusionMonSpecies(battlerDef);
             else
                 targetSpecies = GetMonData(monDef, MON_DATA_SPECIES);
+            personalityValue = gTransformedPersonalities[battlerAtk];
+            isShiny = gTransformedShininess[battlerAtk];
+        }
+        else if (refreshTransform)
+        {
+            // Dynamax ending reloads the copy even if its original target has left.
+            targetSpecies = gBattleSpritesDataPtr->battlerData[battlerAtk].transformSpecies;
+            if (targetSpecies == SPECIES_NONE)
+                targetSpecies = gBattleMons[battlerAtk].species;
+            personalityValue = gBattleMons[battlerAtk].volatiles.transformedMonPID;
+            isShiny = gBattleMons[battlerAtk].volatiles.isTransformedMonShiny;
         }
         else
         {
             targetSpecies = GetMonData(monAtk, MON_DATA_SPECIES);
-        }
-        gBattleSpritesDataPtr->battlerData[battlerAtk].transformSpecies = targetSpecies;
-
-        if (changeType == SPECIES_GFX_CHANGE_TRANSFORM)
-        {
-            personalityValue = gTransformedPersonalities[battlerAtk];
-            isShiny = gTransformedShininess[battlerAtk];
-        }
-        else
-        {
             personalityValue = GetMonData(monAtk, MON_DATA_PERSONALITY);
             isShiny = GetMonData(monAtk, MON_DATA_IS_SHINY);
         }
+        gBattleSpritesDataPtr->battlerData[battlerAtk].transformSpecies = targetSpecies;
         HandleLoadSpecialPokePic(!IsOnPlayerSide(battlerAtk),
                                  gMonSpritesGfxPtr->spritesGfx[position],
                                  targetSpecies,
@@ -962,7 +966,7 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
         UpdateNickInHealthbox(gHealthboxSpriteIds[battlerAtk], &gParties[B_TRAINER_OPPONENT_A][gBattlerPartyIndexes[battlerAtk]]);
         TryAddPokeballIconToHealthbox(gHealthboxSpriteIds[battlerAtk], TRUE);
     }
-    else if (changeType == SPECIES_GFX_CHANGE_TRANSFORM)
+    else if (changeType == SPECIES_GFX_CHANGE_TRANSFORM || refreshTransform)
     {
         BlendPalette(paletteOffset, 16, 6, RGB_WHITE);
         CpuCopy32(&gPlttBufferFaded[paletteOffset], &gPlttBufferUnfaded[paletteOffset], PLTT_SIZEOF(16));

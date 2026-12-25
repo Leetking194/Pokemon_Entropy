@@ -8165,12 +8165,9 @@ void BS_StatTextBuffer(void)
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
-void BS_SwitchinAbilities(void)
+static void SwitchinAbilities(enum BattlerId battler)
 {
-    NATIVE_ARGS(u8 battler);
-    enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
     enum Ability ability = GetBattlerAbility(battler);
-    gBattlescriptCurrInstr = cmd->nextInstr;
     if (AbilityBattleEffects(ABILITYEFFECT_TERA_SHIFT, battler, ability, MOVE_NONE, TRUE)
      || AbilityBattleEffects(ABILITYEFFECT_NEUTRALIZINGGAS, battler, ability, MOVE_NONE, TRUE)
      || AbilityBattleEffects(ABILITYEFFECT_UNNERVE, battler, ability, MOVE_NONE, TRUE)
@@ -8181,6 +8178,50 @@ void BS_SwitchinAbilities(void)
      || AbilityBattleEffects(ABILITYEFFECT_ON_TERRAIN, battler, ability, MOVE_NONE, TRUE)
      || AbilityBattleEffects(ABILITYEFFECT_OPPORTUNIST, battler, ability, MOVE_NONE, TRUE))
         return;
+}
+
+void BS_SwitchinAbilities(void)
+{
+    NATIVE_ARGS(u8 battler);
+    gBattlescriptCurrInstr = cmd->nextInstr;
+    SwitchinAbilities(GetBattlerForBattleScript(cmd->battler));
+}
+
+void BS_SkillSwapAbilities(void)
+{
+    NATIVE_ARGS(u8 battler);
+    enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
+    const struct FormChange *forms = GetSpeciesFormChanges(gBattleMons[battler].species);
+    gBattlescriptCurrInstr = cmd->nextInstr;
+
+    // Only ability-owned weather forms with a fallback can lose ownership.
+    // Ice Face has no such row and must retain its current storm latch.
+    if (forms != NULL && IsBattlerAlive(battler)
+        && !(gBattleMons[battler].volatiles.transformed && GetConfig(B_TRANSFORM_FORM_CHANGES) >= GEN_5))
+    {
+        for (; forms->method != FORM_CHANGE_TERMINATOR; forms++)
+        {
+            if (forms->method != FORM_CHANGE_BATTLE_WEATHER || forms->param1 != B_WEATHER_NONE || forms->param2 == ABILITY_NONE)
+                continue;
+
+            enum Ability ability = GetBattlerAbility(battler);
+            if (ability == forms->param2)
+            {
+                // The original activation may have consumed this weather event.
+                if (gBattleMons[battler].species == forms->targetSpecies)
+                    gBattleMons[battler].volatiles.weatherAbilityDone = FALSE;
+            }
+            else if (TryBattleFormChange(battler, FORM_CHANGE_BATTLE_WEATHER, ability))
+            {
+                // The animation already dispatches switch-in abilities once.
+                gBattleScripting.battler = battler;
+                BattleScriptCall(BattleScript_TargetFormChangeWithStringNoPopup);
+                return;
+            }
+            break;
+        }
+    }
+    SwitchinAbilities(battler);
 }
 
 void BS_EffectsAfterFormChange(void)
@@ -8905,8 +8946,28 @@ void BS_UpdateDynamax(void)
     enum BattlerId battler = gBattleScripting.battler;
     struct Pokemon *mon = GetBattlerMon(battler);
 
-    if (!IsGigantamaxed(battler)) // RecalcBattlerStats will get called on form change.
-        RecalcBattlerStats(battler, mon, GetActiveGimmick(battler) == GIMMICK_DYNAMAX, FALSE);
+    if (!IsGigantamaxed(battler))
+    {
+        struct BattlePokemon *active = &gBattleMons[battler];
+        bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
+        if (active->volatiles.transformed)
+        {
+            // Transform keeps the user's HP but copies the target's other
+            // stats, types and ability. UndoDynamax already unscaled the HP.
+            if (entering)
+                ApplyDynamaxHPMultiplier(mon);
+            active->hp = GetMonData(mon, MON_DATA_HP);
+            active->maxHP = GetMonData(mon, MON_DATA_MAX_HP);
+        }
+        else
+        {
+            // Sample the raw ability independently on entry and exit. It can
+            // change during Max, or be suppressed without being replaced.
+            enum Ability ability = active->ability;
+            RecalcBattlerStats(battler, mon, entering, FALSE);
+            active->ability = ability;
+        }
+    }
 
     UpdateHealthboxAttribute(gHealthboxSpriteIds[battler], mon, HEALTHBOX_ALL);
     gBattlescriptCurrInstr = cmd->nextInstr;

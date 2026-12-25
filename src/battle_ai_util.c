@@ -1863,29 +1863,31 @@ bool32 AI_IsAbilityOnSide(enum BattlerId battlerId, enum Ability ability)
         return FALSE;
 }
 
-// does NOT include ability suppression checks
+// Resolve field suppression here. Move-specific ability bypass is applied later.
 enum Ability AI_DecideKnownAbilityForTurn(enum BattlerId battlerId)
 {
     enum Ability validAbilities[NUM_ABILITY_SLOTS];
     u8 numValidAbilities = 0;
     enum Ability knownAbility = GetBattlerAbilityIgnoreMoldBreaker(battlerId);
+    enum Ability overwrittenAbility = gBattleMons[battlerId].volatiles.overwrittenAbility;
     enum Ability indexAbility;
     enum Ability abilityAiRatings[NUM_ABILITY_SLOTS] = {0};
 
-    // We've had ability overwritten by e.g. Worry Seed. It is not part of gAiPartyData in case of switching
-    if (gBattleMons[battlerId].volatiles.overwrittenAbility)
-        return gBattleMons[battlerId].volatiles.overwrittenAbility;
+    // Suppression masks even a known temporary ability without erasing it.
+    if (knownAbility == ABILITY_NONE)
+        return ABILITY_NONE;
+
+    if (overwrittenAbility == knownAbility)
+        return overwrittenAbility;
 
     // The AI knows its own ability, and omniscience handling
     if (IsAiBattlerAware(battlerId) || (IsAiBattlerAssumingStab(battlerId) && ASSUME_STAB_SEES_ABILITY) || IsAiFlagPresent(AI_FLAG_ABILITY_OMNISCIENCE))
         return knownAbility;
 
-    // Check neutralizing gas, gastro acid
-    if (knownAbility == ABILITY_NONE)
-        return knownAbility;
-
+    // A form change can supersede a temporary ability while both records
+    // still name it. Let the usual prediction rules handle an unseen replacement.
     enum Ability recordedAbility = GetRecordedPartyMonData(battlerId)->ability;
-    if (recordedAbility != ABILITY_NONE)
+    if (recordedAbility != ABILITY_NONE && recordedAbility != overwrittenAbility)
         return recordedAbility;
 
     // Abilities that prevent fleeing - treat as always known

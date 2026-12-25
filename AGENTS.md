@@ -64,6 +64,29 @@ multi-hit move whenever the controlled test leaves a move slot free. Reserve
 it for cleanup unless the test calls for it. Against Roxanne, use it to finish
 Nosepass through Sturdy. A dedicated cleanup Pokémon is optional.
 
+## Manual QA scope
+
+The director tests one subtest at a time. Give the setup, action and expected
+observable result for the current subtest, then wait for the director's
+observation before moving on.
+
+- Aim for roughly four to eight meaningful manual scenarios for an ordinary
+  ability. This is a flexible guide with no minimum or maximum. Explain what
+  justifies extra scenarios, such as complex interactions, visible changes,
+  newly discovered defects or gaps in automated coverage.
+- Require representative manual checks of the core ability, significant native
+  species behavior, visible graphics and menu changes, and confirmed defect
+  reproductions wherever practical. Passing graphics buffer checks alone
+  cannot establish what appears on screen.
+- Use permanent automated tests for exact arithmetic, detailed lifecycle
+  permutations, multiple battler positions, AI behavior, generation-specific
+  rules and unchanged systems that already passed validation. Keep all
+  automated regression requirements in force.
+- After a correction, retest the affected behavior and any interactions at
+  risk. Carry forward unrelated manual passes. Reuse a suitable authorized
+  QA build when it contains the changes under test and avoid extra builds
+  that would add no meaningful coverage.
+
 ## Ability and gimmick QA
 
 - Prefer the external QA Builder v2 for authorized disposable ability QA.

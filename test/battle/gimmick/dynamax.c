@@ -1,5 +1,11 @@
 #include "global.h"
 #include "test/battle.h"
+#include "battle_gimmick.h"
+#include "battle_util.h"
+#include "battle_gfx_sfx_util.h"
+#include "palette.h"
+#include "constants/battle_anim.h"
+#include "constants/rgb.h"
 
 // ============= DYNAMAX AND MAX MOVE INTERACTIONS ===================
 SINGLE_BATTLE_TEST("Dynamax: Dynamax increases HP and max HP by 1.5x", u16 hp)
@@ -1918,3 +1924,616 @@ SINGLE_BATTLE_TEST("Dynamax: Gravity does not prevent a Max Move derived from a 
 
 TO_DO_BATTLE_TEST("Dynamax: Contrary inverts stat-lowering Max Moves, without showing a message")
 TO_DO_BATTLE_TEST("Dynamax: Contrary inverts stat-increasing Max Moves, without showing a message")
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: Skill Swap keeps Flower Gift through ordinary Max and expiry")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); Moves(MOVE_SKILL_SWAP, MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(opponent->ability, ABILITY_DAMP);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: Simple Beam during Max replaces Flower Gift through expiry")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = TRUE; }
+    PARAMETRIZE { expire = FALSE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); MOVE(opponent, MOVE_SIMPLE_BEAM); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_SCRATCH); }
+            TURN { MOVE(player, MOVE_SCRATCH); }
+        }
+    } SCENE {
+        MESSAGE("Garchomp acquired Simple!");
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_SIMPLE);
+        EXPECT_EQ(player->ability, ABILITY_SIMPLE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: Transform and Imposter keep the copied battle snapshot")
+{
+    bool32 imposter, expire;
+    PARAMETRIZE { imposter = FALSE; expire = FALSE; }
+    PARAMETRIZE { imposter = FALSE; expire = TRUE; }
+    PARAMETRIZE { imposter = TRUE;  expire = FALSE; }
+    PARAMETRIZE { imposter = TRUE;  expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Level(100); HPIV(0); DynamaxLevel(10); Ability(imposter ? ABILITY_IMPOSTER : ABILITY_LIMBER); Moves(MOVE_TRANSFORM, MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_GARCHOMP) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_SCRATCH, MOVE_CELEBRATE); }
+    } WHEN {
+        if (!imposter)
+            TURN { MOVE(player, MOVE_TRANSFORM); }
+        TURN { MOVE(player, moveSlot: 1, gimmick: GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, moveSlot: 1); }
+            TURN { MOVE(player, moveSlot: 1); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT(player->volatiles.transformed);
+        EXPECT_EQ(player->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(player->maxHP, expire ? 206 : 412);
+        EXPECT_EQ(player->hp, player->maxHP);
+        EXPECT_EQ(player->attack, opponent->attack);
+        EXPECT_EQ(player->types[0], TYPE_DRAGON);
+        EXPECT_EQ(player->types[1], TYPE_GROUND);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: suppression never replaces the raw Skill Swap ability with NONE")
+{
+    bool32 gas, expire, leave = FALSE;
+    PARAMETRIZE { gas = FALSE; expire = FALSE; }
+    PARAMETRIZE { gas = FALSE; expire = TRUE; }
+    PARAMETRIZE { gas = TRUE;  expire = FALSE; }
+    PARAMETRIZE { gas = TRUE;  expire = TRUE; }
+    PARAMETRIZE { gas = TRUE;  expire = TRUE; leave = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+        OPPONENT(SPECIES_WEEZING) { Ability(ABILITY_NEUTRALIZING_GAS); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        if (gas)
+            TURN { SWITCH(opponent, 1); }
+        else
+            TURN { MOVE(opponent, MOVE_GASTRO_ACID); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+        if (leave)
+            TURN { SWITCH(opponent, 0); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(GetBattlerAbility(B_BATTLER_0), leave ? ABILITY_FLOWER_GIFT : ABILITY_NONE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: genuine Mega and G-Max forms replace acquired abilities")
+{
+    bool32 mega, expire = FALSE;
+    PARAMETRIZE { mega = TRUE; }
+    PARAMETRIZE { mega = FALSE; }
+    PARAMETRIZE { mega = FALSE; expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_CHARIZARD) {
+            Ability(ABILITY_BLAZE);
+            if (mega) {
+                Item(ITEM_CHARIZARDITE_X);
+                FormAbility(SPECIES_CHARIZARD_MEGA_X, ABILITY_TOUGH_CLAWS);
+            } else {
+                GigantamaxFactor(TRUE);
+                FormAbility(SPECIES_CHARIZARD_GMAX, ABILITY_SOLAR_POWER);
+            }
+            Moves(MOVE_SKILL_SWAP, MOVE_CELEBRATE);
+        }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: mega ? GIMMICK_MEGA : GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(opponent->ability, ABILITY_BLAZE);
+        EXPECT_EQ(player->species, mega ? SPECIES_CHARIZARD_MEGA_X : expire ? SPECIES_CHARIZARD : SPECIES_CHARIZARD_GMAX);
+        EXPECT_EQ(player->ability, mega ? ABILITY_TOUGH_CLAWS : expire ? ABILITY_BLAZE : ABILITY_SOLAR_POWER);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: switching or fainting clears temporary ownership on reentry")
+{
+    bool32 faint;
+    PARAMETRIZE { faint = FALSE; }
+    PARAMETRIZE { faint = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); HP(1); }
+        PLAYER(SPECIES_WYNAUT);
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (faint) {
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, MOVE_SCRATCH); SEND_OUT(player, 1); }
+            TURN { MOVE(player, MOVE_REVIVAL_BLESSING, partyIndex: 0); }
+        } else {
+            TURN { SWITCH(player, 1); }
+        }
+        TURN { SWITCH(player, 0); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), GIMMICK_NONE);
+        EXPECT_EQ(player->species, SPECIES_PSYDUCK);
+        EXPECT_EQ(player->ability, ABILITY_DAMP);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_NONE);
+        EXPECT_EQ(GetMonAbility(&gParties[B_TRAINER_PLAYER][0]), ABILITY_DAMP);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: a winning Max hit leaves the party ability unchanged")
+{
+    GIVEN {
+        PLAYER(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); HP(1); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); }
+    } SCENE {
+        MESSAGE("The opposing Wobbuffet fainted!");
+    } THEN {
+        EXPECT_EQ(GetMonAbility(&gParties[B_TRAINER_PLAYER][0]), ABILITY_DAMP);
+        EXPECT_EQ(gBattleOutcome, B_OUTCOME_WON);
+        EXPECT_EQ(GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPECIES), SPECIES_PSYDUCK);
+        EXPECT_EQ(GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_ABILITY_NUM), 0);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: losing Flower Gift to Forecast preserves rain adaptation through expiry")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_DUSKULL) { Ability(ABILITY_FLOWER_GIFT); Item(ITEM_DAMP_ROCK); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FORECAST); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_RAIN_DANCE); }
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ(player->ability, ABILITY_FORECAST);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FORECAST);
+        EXPECT_EQ(player->types[0], TYPE_WATER);
+        EXPECT_EQ(opponent->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(opponent->types[0], TYPE_PSYCHIC);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax ability retention: ordinary and Stellar Tera keep a swapped ability independently of Max")
+{
+    enum Type tera;
+    PARAMETRIZE { tera = TYPE_FIRE; }
+    PARAMETRIZE { tera = TYPE_STELLAR; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_DAMP); TeraType(tera); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_FLOWER_GIFT); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_TERA); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), GIMMICK_TERA);
+        EXPECT_EQ(player->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ((enum Ability)player->volatiles.overwrittenAbility, ABILITY_FLOWER_GIFT);
+        enum Type types[3];
+        GetBattlerTypes(B_BATTLER_0, FALSE, types);
+        EXPECT_EQ(types[0], tera == TYPE_STELLAR ? TYPE_DRAGON : TYPE_FIRE);
+    }
+}
+
+// Compare the Transform white blend followed by the active Max tint.
+static bool32 MatchesTransformPalette(enum BattlerId battler, const u16 *palette)
+{
+    for (u32 i = 0; i < 16; i++)
+    {
+        u16 expected = 0;
+        for (u32 shift = 0; shift <= 10; shift += 5)
+        {
+            s32 channel = (palette[i] >> shift) & 31;
+            channel += (31 - channel) * 6 / 16;
+            if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX)
+            {
+                s32 tint = (RGB(31, 0, 12) >> shift) & 31;
+                channel += ((tint - channel) * 4) >> 4;
+            }
+            expected |= channel << shift;
+        }
+        if (gPlttBufferUnfaded[OBJ_PLTT_ID(battler) + i] != expected)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static bool32 HasTransformPalette(enum BattlerId battler, enum Species species, u32 personality, bool32 shiny)
+{
+    return MatchesTransformPalette(battler, GetMonSpritePalFromSpeciesAndPersonality(species, shiny, personality));
+}
+
+DOUBLE_BATTLE_TEST("Dynamax graphics: Transform keeps the departed ally's sprite through expiration and Scratch")
+{
+    u32 turns;
+    PARAMETRIZE { turns = 0; }
+    PARAMETRIZE { turns = 1; }
+    PARAMETRIZE { turns = 3; }
+    PARAMETRIZE { turns = 4; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Level(100); HPIV(0); DynamaxLevel(10); Ability(ABILITY_LIMBER); Moves(MOVE_TRANSFORM, MOVE_CELEBRATE, MOVE_SCRATCH); }
+        PLAYER(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_SWIFT, MOVE_CELEBRATE, MOVE_SCRATCH); }
+        PLAYER(SPECIES_AUDINO);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WYNAUT);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_TRANSFORM, target: playerRight); }
+        if (turns > 0)
+            TURN { SWITCH(playerRight, 2); MOVE(playerLeft, moveSlot: 1, gimmick: GIMMICK_DYNAMAX); }
+        if (turns >= 3) {
+            TURN { MOVE(playerLeft, moveSlot: 1); }
+            TURN { MOVE(playerLeft, moveSlot: 1); }
+        }
+        if (turns == 4)
+            TURN { MOVE(playerLeft, moveSlot: 2, target: opponentLeft); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TRANSFORM, playerLeft, playerRight);
+        if (turns >= 3)
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, playerLeft);
+    } THEN {
+        EXPECT(playerLeft->volatiles.transformed);
+        EXPECT_EQ(playerLeft->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(playerLeft->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(playerLeft->moves[2], MOVE_SCRATCH);
+        EXPECT_EQ(playerLeft->types[0], TYPE_DRAGON);
+        EXPECT_EQ(playerLeft->types[1], TYPE_GROUND);
+        EXPECT_EQ(playerLeft->maxHP, turns == 1 ? 412 : 206);
+        EXPECT_EQ(playerLeft->hp, playerLeft->maxHP);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT_NE((u32)playerLeft->volatiles.transformedMonPID, 0);
+        EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, playerLeft->volatiles.transformedMonPID, B_TRANSFORM_SHINY >= GEN_4));
+        EXPECT_EQ((u32)playerLeft->volatiles.isTransformedMonShiny, B_TRANSFORM_SHINY >= GEN_4);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: opposing Imposter keeps its copy after Max")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_DITTO) { Ability(ABILITY_IMPOSTER); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(opponent, moveSlot: 0, gimmick: GIMMICK_DYNAMAX); }
+        if (expire) {
+            TURN { MOVE(opponent, moveSlot: 0); }
+            TURN { MOVE(opponent, moveSlot: 0); }
+        }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TRANSFORM, opponent, player);
+        if (expire)
+            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, opponent);
+    } THEN {
+        EXPECT(opponent->volatiles.transformed);
+        EXPECT_EQ(opponent->attack, player->attack);
+        EXPECT_EQ(opponent->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(opponent->ability, ABILITY_FLOWER_GIFT);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_1].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_1], player->personality);
+        EXPECT(HasTransformPalette(B_BATTLER_1, SPECIES_GARCHOMP, player->personality, B_TRANSFORM_SHINY >= GEN_4));
+        EXPECT_EQ(gTransformedShininess[B_BATTLER_1], B_TRANSFORM_SHINY >= GEN_4);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: an empty copy cache recovers from live species and the Transform snapshot")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); }
+        OPPONENT(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+    } THEN {
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        // A present visual override takes precedence over the live battle species.
+        gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies = SPECIES_AUDINO;
+        HandleSpeciesGfxDataChange(B_BATTLER_0, B_BATTLER_0, SPECIES_GFX_CHANGE_FORM_CHANGE);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_AUDINO);
+        gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies = SPECIES_NONE;
+        HandleSpeciesGfxDataChange(B_BATTLER_0, B_BATTLER_0, SPECIES_GFX_CHANGE_FORM_CHANGE);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, opponent->personality, B_TRANSFORM_SHINY >= GEN_4));
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: switching before or after expiry resets the copy on reentry")
+{
+    bool32 early;
+    PARAMETRIZE { early = TRUE; }
+    PARAMETRIZE { early = FALSE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Level(100); HPIV(0); Ability(ABILITY_LIMBER); Moves(MOVE_TRANSFORM, MOVE_CELEBRATE); }
+        PLAYER(SPECIES_AUDINO);
+        OPPONENT(SPECIES_GARCHOMP) { Ability(ABILITY_FLOWER_GIFT); Moves(MOVE_SCRATCH, MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+        TURN { MOVE(player, moveSlot: 1, gimmick: GIMMICK_DYNAMAX); }
+        if (!early) {
+            TURN { MOVE(player, moveSlot: 1); }
+            TURN { MOVE(player, moveSlot: 1); }
+        }
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } THEN {
+        const u16 *palette = GetMonSpritePalFromSpeciesAndPersonality(SPECIES_DITTO, player->isShiny, player->personality);
+        for (u32 i = 0; i < 16; i++)
+            EXPECT_EQ(gPlttBufferUnfaded[OBJ_PLTT_ID(B_BATTLER_0) + i], palette[i]);
+        EXPECT(!player->volatiles.transformed);
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), GIMMICK_NONE);
+        EXPECT_EQ(player->species, SPECIES_DITTO);
+        EXPECT_EQ(player->ability, ABILITY_LIMBER);
+        EXPECT_EQ(player->moves[0], MOVE_TRANSFORM);
+        EXPECT_EQ(player->types[0], TYPE_NORMAL);
+        EXPECT_EQ(player->maxHP, 206);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_NONE);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: ordinary and Gigantamax Charizard return to the party form")
+{
+    bool32 gmax;
+    PARAMETRIZE { gmax = FALSE; }
+    PARAMETRIZE { gmax = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_CHARIZARD) { GigantamaxFactor(gmax); Ability(ABILITY_BLAZE); Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, player);
+    } THEN {
+        EXPECT(!player->volatiles.transformed);
+        EXPECT_EQ(player->species, SPECIES_CHARIZARD);
+        EXPECT_EQ(player->ability, ABILITY_BLAZE);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_CHARIZARD);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: Illusion breaking and Mega Evolution use the actual new species")
+{
+    bool32 mega;
+    PARAMETRIZE { mega = TRUE; }
+    PARAMETRIZE { mega = FALSE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        if (mega)
+            PLAYER(SPECIES_CHARIZARD) { Item(ITEM_CHARIZARDITE_X); }
+        else
+            PLAYER(SPECIES_ZOROARK) { Ability(ABILITY_ILLUSION); }
+        PLAYER(SPECIES_AUDINO);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: mega ? GIMMICK_MEGA : GIMMICK_NONE); MOVE(opponent, MOVE_SCRATCH); }
+    } THEN {
+        EXPECT_EQ(player->species, mega ? SPECIES_CHARIZARD_MEGA_X : SPECIES_ZOROARK);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, player->species);
+    }
+}
+
+SINGLE_BATTLE_TEST("Dynamax graphics: a transformed user's Substitute and Tera preserve its copy")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); TeraType(TYPE_GRASS); Moves(MOVE_TRANSFORM, MOVE_SUBSTITUTE); }
+        OPPONENT(SPECIES_GARCHOMP) { Moves(MOVE_SCRATCH, MOVE_SUBSTITUTE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+        TURN { MOVE(player, moveSlot: 1, gimmick: GIMMICK_TERA); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), GIMMICK_TERA);
+        EXPECT(player->volatiles.substituteHP > 0);
+        EXPECT(player->volatiles.transformed);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+    }
+}
+
+SINGLE_BATTLE_TEST("Transform palette: the initial sprite uses the copied shiny palette")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(FALSE); Moves(MOVE_TRANSFORM); }
+        OPPONENT(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); Moves(MOVE_SCRATCH); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(player->attack, opponent->attack);
+        EXPECT_EQ(player->moves[0], MOVE_SCRATCH);
+        EXPECT_EQ(player->pp[0], 5);
+        EXPECT_EQ((u32)player->volatiles.transformedMonPID, opponent->personality);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, opponent->personality, B_TRANSFORM_SHINY >= GEN_4));
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_0], opponent->personality);
+        EXPECT_EQ(gTransformedShininess[B_BATTLER_0], B_TRANSFORM_SHINY >= GEN_4);
+    }
+}
+
+SINGLE_BATTLE_TEST("Transform palette: immediate and delayed Max entry use the copied palette")
+{
+    bool32 attack;
+    PARAMETRIZE { attack = FALSE; }
+    PARAMETRIZE { attack = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(FALSE); Moves(MOVE_TRANSFORM, MOVE_CELEBRATE, MOVE_SCRATCH); }
+        OPPONENT(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); Moves(MOVE_SWIFT, MOVE_CELEBRATE, MOVE_SCRATCH); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+        if (attack)
+            TURN { MOVE(player, moveSlot: 2); }
+        TURN { MOVE(player, moveSlot: 1, gimmick: GIMMICK_DYNAMAX); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(B_BATTLER_0), GIMMICK_DYNAMAX);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, opponent->personality, B_TRANSFORM_SHINY >= GEN_4));
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Transform palette: generation, gender and Battle Scene select the initial colors")
+{
+    bool32 userShiny, targetShiny, female, sceneOff;
+    u32 gen;
+    PARAMETRIZE { gen = GEN_3; userShiny = TRUE;  targetShiny = FALSE; female = TRUE;  sceneOff = FALSE; }
+    PARAMETRIZE { gen = GEN_3; userShiny = FALSE; targetShiny = TRUE;  female = FALSE; sceneOff = TRUE; }
+    PARAMETRIZE { gen = GEN_4; userShiny = TRUE;  targetShiny = FALSE; female = FALSE; sceneOff = FALSE; }
+    PARAMETRIZE { gen = GEN_4; userShiny = FALSE; targetShiny = TRUE;  female = TRUE;  sceneOff = TRUE; }
+    PARAMETRIZE { gen = GEN_9; userShiny = TRUE;  targetShiny = TRUE;  female = FALSE; sceneOff = TRUE; }
+    PARAMETRIZE { gen = GEN_9; userShiny = FALSE; targetShiny = FALSE; female = TRUE;  sceneOff = FALSE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        WITH_CONFIG(B_TRANSFORM_SHINY, gen);
+        gBattleTestRunnerState->data.recordedBattle.battleScene = sceneOff;
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(userShiny); Moves(MOVE_TRANSFORM); }
+        OPPONENT(SPECIES_HIPPOWDON) { Ability(ABILITY_SAND_FORCE); Gender(female ? MON_FEMALE : MON_MALE); Shiny(targetShiny); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_TRANSFORM); }
+    } THEN {
+        bool32 shiny = gen >= GEN_4 ? targetShiny : userShiny;
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), sceneOff);
+        EXPECT_EQ(player->ability, ABILITY_SAND_FORCE);
+        EXPECT_EQ(player->types[0], TYPE_GROUND);
+        EXPECT_EQ((u32)player->volatiles.isTransformedMonShiny, shiny);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_0], opponent->personality);
+        EXPECT_EQ(gTransformedShininess[B_BATTLER_0], shiny);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_HIPPOWDON);
+        EXPECT(MatchesTransformPalette(B_BATTLER_0, GetMonSpritePalFromSpecies(SPECIES_HIPPOWDON, shiny, female)));
+    }
+}
+
+DOUBLE_BATTLE_TEST("Transform palette: both right battlers copy distinct allies without changing the left sprites")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); }
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(FALSE); }
+        OPPONENT(SPECIES_AUDINO) { Nature(NATURE_HARDY); Shiny(FALSE); }
+        OPPONENT(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(TRUE); }
+    } WHEN {
+        TURN { MOVE(playerRight, MOVE_TRANSFORM, target: playerLeft); MOVE(opponentRight, MOVE_TRANSFORM, target: opponentLeft); }
+    } THEN {
+        EXPECT_NE(playerLeft->personality, opponentLeft->personality);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_2], playerLeft->personality);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_3], opponentLeft->personality);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_2].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_3].transformSpecies, SPECIES_AUDINO);
+        EXPECT(HasTransformPalette(B_BATTLER_2, SPECIES_GARCHOMP, playerLeft->personality, B_TRANSFORM_SHINY >= GEN_4));
+        EXPECT(HasTransformPalette(B_BATTLER_3, SPECIES_AUDINO, opponentLeft->personality, B_TRANSFORM_SHINY < GEN_4));
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_NONE);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_1].transformSpecies, SPECIES_NONE);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_0], 0);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_1], 0);
+    }
+}
+
+SINGLE_BATTLE_TEST("Transform palette: Substitute, Illusion and flinching never initialize a copy")
+{
+    bool32 illusion, flinch;
+    PARAMETRIZE { illusion = FALSE; flinch = FALSE; }
+    PARAMETRIZE { illusion = TRUE;  flinch = FALSE; }
+    PARAMETRIZE { illusion = FALSE; flinch = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Speed(10); }
+        if (illusion)
+            OPPONENT(SPECIES_ZOROARK) { Speed(90); Ability(ABILITY_ILLUSION); Shiny(TRUE); }
+        else
+            OPPONENT(SPECIES_GARCHOMP) { Speed(100); Shiny(TRUE); }
+        OPPONENT(SPECIES_AUDINO) { Speed(50); }
+    } WHEN {
+        TURN {
+            if (!illusion)
+                MOVE(opponent, flinch ? MOVE_FAKE_OUT : MOVE_SUBSTITUTE);
+            MOVE(player, MOVE_TRANSFORM);
+        }
+    } SCENE {
+        NOT ANIMATION(ANIM_TYPE_MOVE, MOVE_TRANSFORM);
+    } THEN {
+        const u16 *palette = GetMonSpritePalFromSpeciesAndPersonality(SPECIES_DITTO, player->isShiny, player->personality);
+        for (u32 i = 0; i < 16; i++)
+            EXPECT_EQ(gPlttBufferUnfaded[OBJ_PLTT_ID(B_BATTLER_0) + i], palette[i]);
+        EXPECT(!player->volatiles.transformed);
+        EXPECT_EQ(player->species, SPECIES_DITTO);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_NONE);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_0], 0);
+        EXPECT(!gTransformedShininess[B_BATTLER_0]);
+    }
+}
+
+DOUBLE_BATTLE_TEST("Transform palette: a rejected second copy leaves the first target's colors intact")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        WITH_CONFIG(B_TRANSFORM_USER_FAIL, GEN_5);
+        PLAYER(SPECIES_DITTO) { Ability(ABILITY_LIMBER); Shiny(FALSE); Moves(MOVE_TRANSFORM); }
+        PLAYER(SPECIES_AUDINO);
+        OPPONENT(SPECIES_GARCHOMP) { Nature(NATURE_MODEST); Shiny(TRUE); Moves(MOVE_TRANSFORM); }
+        OPPONENT(SPECIES_WOBBUFFET) { Nature(NATURE_HARDY); Shiny(FALSE); }
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_TRANSFORM, target: opponentLeft); }
+        TURN { MOVE(playerLeft, moveSlot: 0, target: opponentRight); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, MOVE_TRANSFORM, playerLeft, opponentLeft);
+        NOT ANIMATION(ANIM_TYPE_MOVE, MOVE_TRANSFORM, playerLeft, opponentRight);
+    } THEN {
+        EXPECT_EQ(playerLeft->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(gBattleSpritesDataPtr->battlerData[B_BATTLER_0].transformSpecies, SPECIES_GARCHOMP);
+        EXPECT_EQ(gTransformedPersonalities[B_BATTLER_0], opponentLeft->personality);
+        EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, opponentLeft->personality, B_TRANSFORM_SHINY >= GEN_4));
+    }
+}
