@@ -1265,11 +1265,9 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_ZEN_MODE] =
     {
         .name = _("Zen Mode"),
-        .description = COMPOUND_STRING("Changes shape at half HP."),
-        .aiRating = -1,
-        .cantBeCopied = TRUE,
+        .description = COMPOUND_STRING("Mysterious changes at half HP or less."),
+        .aiRating = 5,
         .cantBeSwapped = B_UPDATED_ABILITY_DATA >= GEN_7,
-        .cantBeTraced = TRUE,
         .cantBeSuppressed = B_UPDATED_ABILITY_DATA >= GEN_7,
         .cantBeOverwritten = B_UPDATED_ABILITY_DATA >= GEN_7,
         .failsOnImposter = TRUE,
@@ -2548,5 +2546,16 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     {
         .name = _("Aura Guard"),
         .description = COMPOUND_STRING("Halves damage from contact."),
+    },
+
+    [ABILITY_RAGE_MODE] =
+    {
+        .name = _("Rage Mode"),
+        .description = COMPOUND_STRING("Mysterious changes at half HP or less."),
+        .aiRating = 5,
+        .cantBeSwapped = B_UPDATED_ABILITY_DATA >= GEN_7,
+        .cantBeSuppressed = B_UPDATED_ABILITY_DATA >= GEN_7,
+        .cantBeOverwritten = B_UPDATED_ABILITY_DATA >= GEN_7,
+        .failsOnImposter = TRUE,
     },
 };

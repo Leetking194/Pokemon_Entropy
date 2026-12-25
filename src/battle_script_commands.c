@@ -2524,6 +2524,9 @@ static void Cmd_end(void)
     assertf(gSelectionBattleScripts[gBattlerAttacker] == NULL, "incorrect use of end in selection script, did you mean endselectionscript?");
     assertf(gBattleMainFunc != RunBattleScriptCommands, "incorrect use of end in battle script, did you mean end3?");
 
+    // Also cover item actions and scripts that bypass the normal move end.
+    if (TryReconcileHpModes())
+        return;
     gCurrentActionFuncId = B_ACTION_TRY_FINISH;
 }
 
@@ -3298,6 +3301,9 @@ static void Cmd_switchinevents(void)
         if (DoSwitchInEvents())
             return;
     }
+    // Mid-move replacements settle with the enclosing action's other reactions.
+    if (gCurrentMove == MOVE_NONE && TryReconcileHpModes())
+        return;
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
@@ -8344,6 +8350,26 @@ void BS_SetLastUsedAbility(void)
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
+// Settle form abilities and scaled HP before the pending move begins.
+void BS_ReconcileGimmickHpModes(void)
+{
+    NATIVE_ARGS();
+    if (!TryReconcileHpModes())
+        gBattlescriptCurrInstr = cmd->nextInstr;
+}
+
+void BS_RestoreHpModeContext(void)
+{
+    NATIVE_ARGS();
+    gLastUsedAbility = gBattleScripting.modeSavedAbility;
+    gBattleScripting.abilityPopupOverwrite = gBattleScripting.modeSavedPopup;
+    gBattleScripting.battler = gBattleScripting.modeSavedBattler;
+    gBattlerAbility = gBattleScripting.modeSavedAbilityBattler;
+    gBattleCommunication[MULTISTRING_CHOOSER] = gBattleScripting.modeSavedMessage;
+    gBattleScripting.fixedPopup = gBattleScripting.modeSavedFixedPopup;
+    gBattlescriptCurrInstr = cmd->nextInstr;
+}
+
 void BS_HandleFormChange(void)
 {
     NATIVE_ARGS(u8 battler, u8 caseId, bool8 bufferSpeciesName);
@@ -8950,10 +8976,11 @@ void BS_UpdateDynamax(void)
     {
         struct BattlePokemon *active = &gBattleMons[battler];
         bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
-        if (active->volatiles.transformed)
+        if (active->volatiles.transformed || IsHpModeAbility(active->ability)
+         || GetVirtualModeAbility(battler) != ABILITY_NONE)
         {
-            // Transform keeps the user's HP but copies the target's other
-            // stats, types and ability. UndoDynamax already unscaled the HP.
+            // Neither snapshots nor live mode views can be reconstructed
+            // from party stats. UndoDynamax already unscaled the HP.
             if (entering)
                 ApplyDynamaxHPMultiplier(mon);
             active->hp = GetMonData(mon, MON_DATA_HP);

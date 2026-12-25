@@ -372,6 +372,9 @@ struct BattlePokemon
     u8 metLevel:7;
     u8 isShiny:1;
     u8 affectionHearts;
+    // Logical stat replacements can cross the split pairs under Power Trick.
+    u8 splitAttack:1;
+    u8 splitDefense:1;
 };
 
 struct EvolutionParam

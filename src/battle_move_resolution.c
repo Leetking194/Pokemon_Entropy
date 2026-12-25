@@ -6059,6 +6059,10 @@ static enum MoveEndResult MoveEndClearBits(struct BattleCalcValues *cv)
         return MOVEEND_RESULT_RUN_SCRIPT;
     }
 
+    // All hits, queued replacements, recoil and threshold items have settled.
+    if (TryReconcileHpModes())
+        return MOVEEND_RESULT_RUN_SCRIPT;
+
     ValidateBattlers();
 
     enum Move originallyUsedMove = GetOriginallyUsedMove(gChosenMove);

@@ -3424,6 +3424,7 @@ void PokemonToBattleMon(struct Pokemon *src, struct BattlePokemon *dst)
     dst->otId = GetMonData(src, MON_DATA_OT_ID);
     dst->isShiny = IsMonShiny(src);
     dst->affectionHearts = GetMonAffectionHearts(src);
+    dst->splitAttack = dst->splitDefense = FALSE;
     dst->ability = GetAbilityBySpecies(dst->species, dst->abilityNum);
     SetInitialMonTypes(dst);
     GetMonData(src, MON_DATA_NICKNAME, nickname);
@@ -6128,6 +6129,13 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
             if (ctx.ability == formChanges[i].param1
                 && ctx.level >= formChanges[i].param4)
             {
+                // Keep Darmanitan's native threshold exact even for large odd maxima.
+                if (ctx.ability == ABILITY_ZEN_MODE || ctx.ability == ABILITY_RAGE_MODE)
+                {
+                    if (ctx.hp && ctx.maxHP && (2u * ctx.hp <= ctx.maxHP) == (formChanges[i].param2 == HP_LOWER_EQ_THAN))
+                        targetSpecies = formChanges[i].targetSpecies;
+                    break;
+                }
                 // We multiply by 100 to make sure that integer division doesn't mess with the health check.
                 u32 hpCheck = ctx.hp * 100 * 100 / ctx.maxHP;
                 switch (formChanges[i].param2)

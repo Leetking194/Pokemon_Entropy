@@ -62,7 +62,7 @@
         gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
         gBattleMons[battler].types[0] = type1; \
         gBattleMons[battler].types[1] = DEFAULT(type1, __VA_ARGS__); \
-        gBattleMons[battler].types[2] = DEFAULT_2(TYPE_NONE, __VA_ARGS__); \
+        ReplaceAdditionalType(battler, DEFAULT_2(TYPE_NONE, __VA_ARGS__)); \
     } while (0)
 
 
@@ -2728,6 +2728,9 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     GetBattlerPartyState(battlerAtk)->timesGotHit = timesGotHit;
     PREPARE_SPECIES_BUFFER(gBattleTextBuff1, gBattleMons[battlerDef].species);
 
+    // Discard ownership before overwriting the user's stats and types. A
+    // matching third slot in the copied snapshot belongs to neither mode.
+    ResetVirtualModeState(battlerAtk);
     battleMonAttacker = (u8 *)&gBattleMons[battlerAtk];
     battleMonTarget = (u8 *)&gBattleMons[battlerDef];
     for (u32 i = 0; i < offsetof(struct BattlePokemon, pp); i++)
@@ -3410,6 +3413,21 @@ void AverageBattlerStats(enum BattlerId battlerAtk, enum BattlerId battlerDef, e
     u16 *defenderStat = GetBattlerStatPtr(&gBattleMons[battlerDef], stat);
     u16 avg = (*attackerStat + *defenderStat) / 2;
     *attackerStat = *defenderStat = avg;
+
+    // Split averages the live fields. Remember which logical physical stat
+    // was replaced even if Power Trick is toggled again before a mode change.
+    if (stat == STAT_ATK || stat == STAT_DEF)
+    {
+        enum BattlerId battlers[] = {battlerAtk, battlerDef};
+        for (u32 i = 0; i < ARRAY_COUNT(battlers); i++)
+        {
+            struct BattlePokemon *mon = &gBattleMons[battlers[i]];
+            if ((stat == STAT_ATK) != mon->volatiles.powerTrick)
+                mon->splitAttack = TRUE;
+            else
+                mon->splitDefense = TRUE;
+        }
+    }
 }
 
 static void HandleSetEffectAverageStats(struct BattleCalcValues *cv, struct SetEffect *se)
@@ -3447,7 +3465,11 @@ static void HandleSetEffectAverageStats(struct BattleCalcValues *cv, struct SetE
         effectString = STRINGID_SHAREDITSGUARD;
     }
     else if (sf.atk && sf.spatk)
+    {
+        gBattleStruct->battlerState[cv->battlerAtk].powerSplit = TRUE;
+        gBattleStruct->battlerState[se->effectBattler].powerSplit = TRUE;
         effectString = STRINGID_SHAREDITSPOWER;
+    }
 
     PrepareStringBattleWithWait(effectString, se->effectBattler);
     BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
@@ -3996,7 +4018,7 @@ static void HandleSetEffectThirdType(struct BattleCalcValues *cv, struct SetEffe
     }
     else if (!cv->onlyChecking)
     {
-        gBattleMons[se->effectBattler].types[2] = type;
+        ReplaceAdditionalType(se->effectBattler, type);
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
         PrepareStringBattleWithWait(STRINGID_THIRDTYPEADDED, se->effectBattler);
         BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);

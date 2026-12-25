@@ -210,6 +210,32 @@ bool32 IsBattlerWeatherAffected(enum HoldEffect holdEffect, u32 weather, u32 wea
 enum MoveTarget GetBattlerMoveSelectionTargetType(enum BattlerId battler, enum Move move);
 enum MoveTarget GetBattlerMoveTargetType(enum BattlerId battler, enum Move move);
 bool32 CanTargetBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move);
+enum VirtualModeState
+{
+    VIRTUAL_MODE_INACTIVE,
+    VIRTUAL_ZEN,
+    VIRTUAL_ZEN_OWNS_PSYCHIC,
+    VIRTUAL_RAGE,
+    VIRTUAL_RAGE_OWNS_FIRE,
+};
+
+static inline bool32 IsHpModeAbility(enum Ability ability)
+{
+    return ability == ABILITY_ZEN_MODE || ability == ABILITY_RAGE_MODE;
+}
+
+u32 GetVirtualModeBonus(u32 bst);
+u32 GetZenModeSpeedCost(u32 speed);
+void ResetSplitStats(enum BattlerId battler);
+bool32 CalculateVirtualModeBases(enum Species species, enum Ability ability, u32 bases[NUM_STATS]);
+enum Ability GetVirtualModeAbility(enum BattlerId battler);
+bool32 ProjectFreshHpMode(struct BattlePokemon *candidate, struct Pokemon *mon, enum Ability ability);
+bool32 ApplyVirtualModeStats(enum BattlerId battler, struct Pokemon *mon);
+bool32 ReleaseVirtualModeStats(enum BattlerId battler, struct Pokemon *mon);
+void ReplaceAdditionalType(enum BattlerId battler, enum Type type);
+void ResetVirtualModeState(enum BattlerId battler);
+bool32 TryReconcileHpModes(void);
+
 void ApplyZeroToHeroStats(enum BattlerId battler);
 void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon *mon, bool32 updateSpeedStat);
 void InitBattlerTypes(enum BattlerId battler);

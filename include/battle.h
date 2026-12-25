@@ -557,7 +557,8 @@ struct BattlerState
     u16 substituteBlocked:1;
     u16 guardSplit:1; // Preserve averaged defenses during virtual Ice Face changes.
     u16 multitypeOverridden:1; // A move owns the current pair until the holder leaves.
-    u16 padding:4;
+    u16 powerSplit:1;
+    enum VirtualModeState virtualMode:3;
     // End of Word
 };
 
@@ -876,22 +877,27 @@ static inline bool32 IsBattleMoveStatus(enum Move move)
     gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
     gBattleMons[battler].types[0] = type;            \
     gBattleMons[battler].types[1] = type;            \
-    gBattleMons[battler].types[2] = TYPE_MYSTERY;    \
+    ReplaceAdditionalType(battler, TYPE_MYSTERY);    \
 }
 
 #define RESTORE_BATTLER_TYPE(battler)                                                \
 {                                                                                    \
     gBattleMons[battler].types[0] = GetSpeciesType(gBattleMons[battler].species, 0); \
     gBattleMons[battler].types[1] = GetSpeciesType(gBattleMons[battler].species, 1); \
-    gBattleMons[battler].types[2] = TYPE_MYSTERY;                                    \
+    ReplaceAdditionalType(battler, TYPE_MYSTERY);                                    \
 }
 
 // NOTE: The members of this struct have hard-coded offsets
 //       in include/constants/battle_script_commands.h
 struct BattleScripting
 {
-    s32 unused_0x00;
-    s32 unused_0x04;
+    // Saved across one non-nesting Zen/Rage presentation script.
+    enum Ability modeSavedAbility;
+    enum Ability modeSavedPopup;
+    enum BattlerId modeSavedBattler;
+    enum BattlerId modeSavedAbilityBattler;
+    u8 modeSavedMessage;
+    u8 modeSavedFixedPopup;
     u8 multihitString[6];
     bool8 expOnCatch;
     u8 unused2;
