@@ -362,6 +362,9 @@ static void HandleSetEffectRemoveArgType(struct BattleCalcValues *cv, struct Set
         break;
     }
     RemoveBattlerType(se->effectBattler, type);
+    // The script can still announce expenditure under active Tera.
+    if (!cv->onlyChecking && GetActiveGimmick(se->effectBattler) != GIMMICK_TERA)
+        PublishTypeExpenditure(se->effectBattler, type);
 }
 
 static void HandleSetEffectRecharge(struct BattleCalcValues *cv, struct SetEffect *se)
@@ -590,6 +593,7 @@ static void SetGastroAcid(struct BattleCalcValues *cv, struct SetEffect *se)
         RemoveRuinAbilityFlags(se->effectBattler);
         gBattleMons[se->effectBattler].volatiles.gastroAcid = TRUE;
         ResetTruantToggleOnAbilitySuppression(se->effectBattler);
+        PublishPossibleWeatherLoss(se->effectBattler);
         BattleScriptPushAndSet(se->script, BattleScript_MoveEffectGastroAcid);
     }
 }
@@ -1269,6 +1273,7 @@ static void HandleSetEffectRoost(struct BattleCalcValues *cv, struct SetEffect *
     SetEffectRestoreHp(cv, se);
     if (cv->onlyChecking || se->effectFailed) return;
     gBattleMons[se->effectBattler].volatiles.roostActive = TRUE;
+    PublishRoost(se->effectBattler);
 }
 
 static void HandleSetEffectRestoreHp(struct BattleCalcValues *cv, struct SetEffect *se)
@@ -1911,6 +1916,8 @@ static void HandleSetEffectSpeedSwap(struct BattleCalcValues *cv, struct SetEffe
 
     u32 temp;
     SWAP(gBattleMons[cv->battlerAtk].speed, gBattleMons[se->effectBattler].speed, temp);
+    gBattleMons[cv->battlerAtk].copiedMode = COPIED_MODE_NONE;
+    gBattleMons[se->effectBattler].copiedMode = COPIED_MODE_NONE;
     gBattleMons[cv->battlerAtk].volatiles.speedSwapped = TRUE;
     gBattleMons[se->effectBattler].volatiles.speedSwapped = TRUE;
     PrepareStringBattleWithWait(STRINGID_ATTACKERSWITCHEDSTATWITHTARGET, se->effectBattler);
@@ -2516,6 +2523,7 @@ static void HandleSetEffectConversion(struct BattleCalcValues *cv, struct SetEff
         SET_BATTLER_TYPE(se->effectBattler, type);
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
         PrepareStringBattleWithWait(STRINGID_PKMNCHANGEDTYPE, se->effectBattler);
+        PublishTypeReplacement(se->effectBattler, type);
         BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
     }
 }
@@ -2590,6 +2598,7 @@ static void HandleSetEffectConversion2(struct BattleCalcValues *cv, struct SetEf
             SET_BATTLER_TYPE(cv->battlerAtk, type);
             PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
             PrepareStringBattleWithWait(STRINGID_PKMNCHANGEDTYPE, cv->battlerAtk);
+            PublishTypeReplacement(cv->battlerAtk, type);
             BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
             return;
         }
@@ -2731,11 +2740,25 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     // Discard ownership before overwriting the user's stats and types. A
     // matching third slot in the copied snapshot belongs to neither mode.
     ResetVirtualModeState(battlerAtk);
+    // Report only a complete snapshot. A prior split or Speed Swap may
+    // already have replaced parts of the target's mode adjustment.
+    const struct BattlePokemon *target = &gBattleMons[battlerDef];
+    enum Ability mode = GetVirtualModeAbility(battlerDef);
+    enum CopiedMode snapshot = COPIED_MODE_NONE;
+    if (!target->volatiles.speedSwapped && !target->volatiles.powerTrick)
+    {
+        if (mode == ABILITY_ZEN_MODE && !target->splitDefense && !gBattleStruct->battlerState[battlerDef].guardSplit)
+            snapshot = COPIED_MODE_ZEN;
+        if (mode == ABILITY_RAGE_MODE && !target->splitAttack && !gBattleStruct->battlerState[battlerDef].powerSplit)
+            snapshot = COPIED_MODE_RAGE;
+    }
+    gBattleMons[battlerAtk].copiedMode = snapshot;
     battleMonAttacker = (u8 *)&gBattleMons[battlerAtk];
     battleMonTarget = (u8 *)&gBattleMons[battlerDef];
     for (u32 i = 0; i < offsetof(struct BattlePokemon, pp); i++)
         battleMonAttacker[i] = battleMonTarget[i];
 
+    PublishTransformTypes(battlerAtk, battlerDef);
     gBattleMons[battlerAtk].volatiles.overwrittenAbility = GetBattlerAbility(battlerDef);
 
     UpdateTruantToggleForAbilityChange(battlerAtk, oldAbility);
@@ -2884,6 +2907,7 @@ static void HandleSetEffectCamouflage(struct BattleCalcValues *cv, struct SetEff
         SET_BATTLER_TYPE(se->effectBattler, type);
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
         PrepareStringBattleWithWait(STRINGID_PKMNCHANGEDTYPE, se->effectBattler);
+        PublishTypeReplacement(se->effectBattler, type);
         BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
     }
 }
@@ -3189,6 +3213,7 @@ static void HandleSetEffectOverwriteAbility(struct BattleCalcValues *cv, struct 
     {
         RemoveAbilityFlags(se->effectBattler);
         gBattleScripting.abilityPopupOverwrite = abilityEff;
+        PublishPossibleWeatherLoss(se->effectBattler);
         OverwriteBattlerAbility(se->effectBattler, overwriteAbility);
         gBattlerAbility = se->effectBattler;
         RecordAbilityBattle(se->effectBattler, gBattleMons[se->effectBattler].ability);
@@ -3233,6 +3258,8 @@ static void HandleSetEffectSkillSwap(struct BattleCalcValues *cv, struct SetEffe
         gLastUsedAbility = abilityDef;
         RemoveAbilityFlags(se->effectBattler);
         RemoveAbilityFlags(cv->battlerAtk);
+        PublishPossibleWeatherLoss(se->effectBattler);
+        PublishPossibleWeatherLoss(cv->battlerAtk);
         OverwriteBattlerAbility(se->effectBattler, abilityAtk);
         OverwriteBattlerAbility(cv->battlerAtk, gLastUsedAbility);
         RecordAbilityBattle(se->effectBattler, abilityAtk);
@@ -3413,6 +3440,11 @@ void AverageBattlerStats(enum BattlerId battlerAtk, enum BattlerId battlerDef, e
     u16 *defenderStat = GetBattlerStatPtr(&gBattleMons[battlerDef], stat);
     u16 avg = (*attackerStat + *defenderStat) / 2;
     *attackerStat = *defenderStat = avg;
+    enum CopiedMode replaced = (stat == STAT_ATK || stat == STAT_SPATK) ? COPIED_MODE_RAGE : COPIED_MODE_ZEN;
+    if (gBattleMons[battlerAtk].copiedMode == replaced)
+        gBattleMons[battlerAtk].copiedMode = COPIED_MODE_NONE;
+    if (gBattleMons[battlerDef].copiedMode == replaced)
+        gBattleMons[battlerDef].copiedMode = COPIED_MODE_NONE;
 
     // Split averages the live fields. Remember which logical physical stat
     // was replaced even if Power Trick is toggled again before a mode change.
@@ -3516,6 +3548,7 @@ static void HandleSetEffectOverwriteType(struct BattleCalcValues *cv, struct Set
         SET_BATTLER_TYPE(se->effectBattler, typeToSet);
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, typeToSet);
         PrepareStringBattleWithWait(STRINGID_TARGETCHANGEDTYPE, se->effectBattler);
+        PublishTypeReplacement(se->effectBattler, typeToSet);
         BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
     }
 }
@@ -3616,6 +3649,7 @@ static void HandleSetEffectReflectType(struct BattleCalcValues *cv, struct SetEf
         SetBattlerTypes(cv->battlerAtk, targetTypes[0], targetTypes[1], targetTypes[2]);
     }
 
+    PublishReflectTypes(cv->battlerAtk, se->effectBattler);
     PrepareStringBattleWithWait(STRINGID_REFLECTTARGETSTYPE, cv->battlerAtk);
     BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
 }
@@ -4021,6 +4055,7 @@ static void HandleSetEffectThirdType(struct BattleCalcValues *cv, struct SetEffe
         ReplaceAdditionalType(se->effectBattler, type);
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
         PrepareStringBattleWithWait(STRINGID_THIRDTYPEADDED, se->effectBattler);
+        PublishAdditionalType(se->effectBattler, type);
         BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
     }
 }

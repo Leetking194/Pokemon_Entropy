@@ -163,8 +163,13 @@ measurement limits and the separate GIM-001 doubles preview issue.
 ## Assignment completion reports
 
 - For every assignment, save a comprehensive, self-contained UTF-8 plain-text
-  report in `~/projects/reports/` outside Git. Request sandbox approval when
-  needed. Continue maintaining permanent project documentation in the repository.
+  report outside Git in `~/projects/reports/MM.DD.YYYY/`. Use the current
+  `America/Los_Angeles` date and create the directory if needed. Request sandbox
+  approval when needed. Continue maintaining permanent project documentation
+  in the repository.
+- Find historical reports recursively, including files at the reports root.
+  Keep all reports permanently. Never rename or relocate an existing report
+  without explicit director approval.
 - Use a unique descriptive `.txt` filename with the ability or feature identifier,
   assignment purpose and revision number where applicable. Never overwrite a
   report. Create the file exclusively and increment the revision on collision.
@@ -196,3 +201,49 @@ The project director may approve or revise this roadmap.
 | v0.9.0 | Items and battle gimmicks |
 | v0.10.0 | Run tracking |
 | v1.0.0 | First complete release |
+
+## Storage and retention
+
+- Before and after development or maintenance, record Linux allocation, free
+  blocks and inodes on the project and temporary filesystems, available RAM
+  and swap, allocated and apparent sizes of `~/projects` and
+  `~/projects/rom-builds`, Ubuntu VHDX length and Windows free space on C
+  and connected D and E drives. Estimate peak needs and recheck space before
+  large operations. Review capacity first if C has less than 50 GB free.
+  Linux space recovery does not guarantee Windows host recovery. WSL
+  compaction requires separate director approval and manual execution.
+- Permanently preserve development reports, Git history, integrated milestone
+  ROMs and checksums, milestone QA ROMs and saves, final milestone regression
+  results, essential toolchain and build metadata and unique diagnostic evidence.
+  Keep all necessary uncommitted source recovery material until safely integrated.
+- Keep the latest two accepted complete environments and the active assignment
+  environment. Document any additional complete environment needed for a
+  specific unresolved dependency or investigation.
+- Prefer one fresh, isolated authoritative build environment per assignment.
+  Use bounded incremental diagnostics where practical. Avoid duplicating
+  entire source and object trees for each variation. Preserve decisive
+  before-and-after evidence. Never reduce source isolation, test reliability,
+  failure evidence or regression coverage to save space.
+- After each acceptance, review superseded environments promptly. Prepare
+  compact evidence, preferably on D in project storage, and exact nonoverlapping
+  retirement proposals. Do not retain or archive full historical builds by
+  default. Record paths, allocations, dependencies, verified hashes, replacement
+  mappings and recovery instructions. Distinguish historical citations from
+  active dependencies. Preserve patches, untracked contents, manifests, unique
+  fixtures and logs, and regression comparisons.
+- Before proposing retirement, reconstruct each source state in isolation from
+  its exact Git base, tracked patch, untracked inputs, modes and configuration.
+  Verify against the original input manifest and verify retained evidence and
+  path mappings. Matching source bytes alone cannot prove byte-identical
+  executables. Exclude unresolved states, dependencies and unique binaries.
+- Refresh and verify independent E backups at integrated milestones and before
+  major retirement. Verify required base objects, source inputs and recovery
+  dependencies. Prefer compact incremental supplements when the verified chain
+  supports them. Avoid routine full project archives and WSL exports. Never
+  overwrite a backup or remove the only verified recovery copy. Require E for
+  independent backup and retirement verification. Ordinary development may
+  proceed with E disconnected.
+- Never automatically delete or overwrite development evidence. Obtain explicit
+  director approval for each exact deletion set. Immediately before retirement,
+  revalidate sources, backups, hashes, paths, links and retained dependencies.
+  Stop on any drift.

@@ -336,6 +336,14 @@ struct Volatiles
     // etc.
 };
 
+// Provenance of the copied stat block, independent of active mode ownership.
+enum CopiedMode
+{
+    COPIED_MODE_NONE,
+    COPIED_MODE_ZEN,
+    COPIED_MODE_RAGE,
+};
+
 struct BattlePokemon
 {
     enum Species species;
@@ -375,6 +383,7 @@ struct BattlePokemon
     // Logical stat replacements can cross the split pairs under Power Trick.
     u8 splitAttack:1;
     u8 splitDefense:1;
+    u8 copiedMode:2;
 };
 
 struct EvolutionParam

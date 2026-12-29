@@ -1777,6 +1777,7 @@ static enum CancelerResult CancelerProtean(struct BattleCalcValues *cv)
         PREPARE_TYPE_BUFFER(gBattleTextBuff1, moveType);
         gBattlerAbility = cv->battlerAtk;
         PrepareStringBattleWithWait(STRINGID_EMPTYSTRING3, cv->battlerAtk);
+        PublishTypeReplacement(cv->battlerAtk, moveType);
         BattleScriptCall(BattleScript_ProteanActivates);
         return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT;
     }
@@ -3122,7 +3123,7 @@ static enum CancelerResult CancelerHealthBarUpdate(struct BattleCalcValues *cv)
     return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT; // Update health bar
 }
 
-static bool32 TryMoveDamageUpdate(struct BattleCalcValues *cv)
+static void UpdateMoveDamage(struct BattleCalcValues *cv)
 {
     if (DoesSubstituteBlockMove(cv->battlerAtk, cv->battlerDef, cv->move) && gBattleMons[cv->battlerDef].volatiles.substituteHP)
     {
@@ -3137,14 +3138,8 @@ static bool32 TryMoveDamageUpdate(struct BattleCalcValues *cv)
             gBattleStruct->moveDamage[cv->battlerDef] = gBattleMons[cv->battlerDef].volatiles.substituteHP;
             gBattleMons[cv->battlerDef].volatiles.substituteHP = 0;
         }
-        // check substitute fading
-        if (gBattleMons[cv->battlerDef].volatiles.substituteHP == 0)
-        {
-            gBattleScripting.battler = cv->battlerDef;
-            BattleScriptCall(BattleScript_SubstituteFade);
-            return TRUE;
-        }
-        return FALSE;
+        // The Substitute block presents damage and then fades the doll once.
+        return;
     }
 
     bool32 iceFace = DoesIceFaceBlockMove(cv->battlerDef, cv->move);
@@ -3236,7 +3231,6 @@ static bool32 TryMoveDamageUpdate(struct BattleCalcValues *cv)
 
     GetBattlerPartyState(cv->battlerDef)->timesGotHit++;
     gSpecialStatuses[cv->battlerDef].damagedByAttack = TRUE;
-    return FALSE;
 }
 
 static enum CancelerResult CancelerMoveDamageUpdate(struct BattleCalcValues *cv)
@@ -3249,8 +3243,7 @@ static enum CancelerResult CancelerMoveDamageUpdate(struct BattleCalcValues *cv)
         if (ShouldSkipBattlerForDamage(cv->battlerAtk, cv->battlerDef))
             continue;
 
-        if (TryMoveDamageUpdate(cv))
-            return CANCELER_RESULT_RUN_SCRIPT;
+        UpdateMoveDamage(cv);
     }
 
     cv->battlerDef = gBattlerTarget;

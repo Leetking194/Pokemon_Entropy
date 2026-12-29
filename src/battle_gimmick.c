@@ -353,6 +353,39 @@ void UpdateIndicatorVisibilityAndType(u32 healthboxId, bool32 invisible)
     }
 }
 
+// Called only by switchineffects after the controller wait. Match the
+// displayed tiles, never the occupant's assignment or a redrawn healthbox.
+void PublishReturningTeraIndicator(enum BattlerId battler)
+{
+    if (battler >= gBattlersCount || battler >= MAX_BATTLERS_COUNT)
+        return;
+    u32 id = gBattleStruct->gimmick.indicatorSpriteId[battler];
+    if (id == 0 || id >= MAX_SPRITES || !gSprites[id].inUse || gSprites[id].invisible
+     || gSprites[id].oam.paletteNum != IndexOfSpritePaletteTag(TAG_TERA_INDICATOR_PAL))
+        return;
+
+    const u32 *tiles = (const u32 *)(OBJ_VRAM0 + TILE_SIZE_4BPP * gSprites[id].oam.tileNum);
+    u8 result = PUBLIC_TYPE_UNKNOWN;
+    for (u32 type = TYPE_NORMAL; type < ARRAY_COUNT(sTeraIndicatorDataPtrs); type++)
+    {
+        if (type == TYPE_MYSTERY)
+            continue;
+        const u32 *src = GetTeraIndicatorSpriteSrc(type);
+        u32 i = 0;
+        while (i < INDICATOR_SIZE / sizeof(*tiles) && tiles[i] == src[i])
+            i++;
+        if (i != INDICATOR_SIZE / sizeof(*tiles))
+            continue;
+        if (result != PUBLIC_TYPE_UNKNOWN)
+        {
+            result = PUBLIC_TYPE_UNKNOWN;
+            break;
+        }
+        result = type;
+    }
+    PublishTeraType(battler, result, TRUE);
+}
+
 #undef INDICATOR_SIZE
 
 void UpdateIndicatorOamPriority(u32 healthboxId, u32 oamPriority)

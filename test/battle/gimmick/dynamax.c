@@ -2537,3 +2537,602 @@ DOUBLE_BATTLE_TEST("Transform palette: a rejected second copy leaves the first t
         EXPECT(HasTransformPalette(B_BATTLER_0, SPECIES_GARCHOMP, opponentLeft->personality, B_TRANSFORM_SHINY >= GEN_4));
     }
 }
+
+// Compare the live slots independently of the public projection. In particular,
+// a preserved display alone did not catch the original same-form reset.
+static void ExpectMaxTypes(enum BattlerId battler, enum Type first, enum Type second, enum Type extra)
+{
+    EXPECT_EQ(gBattleMons[battler].types[0], first);
+    EXPECT_EQ(gBattleMons[battler].types[1], second);
+    EXPECT_EQ(gBattleMons[battler].types[2], extra);
+}
+
+AI_SINGLE_BATTLE_TEST("ENG-016 Dynamax preserves Soak on entry and expiration in both scenes")
+{
+    bool32 sceneOff, expire;
+    for (u32 scene = 0; scene < 2; scene++)
+    {
+        PARAMETRIZE { sceneOff = scene; expire = FALSE; }
+        PARAMETRIZE { sceneOff = scene; expire = TRUE; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = sceneOff;
+        PLAYER(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_MAGIC_BOUNCE); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        // Bounce it once so the AI cannot reapply Soak after a bad reset.
+        TURN { MOVE(player, MOVE_SOAK); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire)
+        {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), sceneOff);
+        EXPECT_EQ(GetActiveGimmick(0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ(player->species, SPECIES_MEW);
+        ExpectMaxTypes(0, TYPE_WATER, TYPE_WATER, TYPE_MYSTERY);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].flags, PUBLIC_TYPE_VALID);
+        EXPECT_EQ(GetPublicDefense(0).core[0], TYPE_WATER);
+        EXPECT(GetPublicDefense(0).certain);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Dynamax keeps only the latest replacement and additional type")
+{
+    u32 phase;
+    PARAMETRIZE { phase = 0; }
+    PARAMETRIZE { phase = 1; }
+    PARAMETRIZE { phase = 2; }
+    PARAMETRIZE { phase = 3; }
+    GIVEN {
+        PLAYER(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); }
+        OPPONENT(SPECIES_WOBBUFFET) { MaxHP(1000); HP(1000); }
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_SOAK); }
+        if (phase != 3)
+            TURN { MOVE(opponent, MOVE_TRICK_OR_TREAT); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); }
+        if (phase >= 1)
+        {
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, phase >= 2 ? MOVE_MAGIC_POWDER : MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, phase == 3 ? MOVE_FORESTS_CURSE : MOVE_CELEBRATE); }
+        }
+    } THEN {
+        enum Type core = phase < 2 ? TYPE_WATER : TYPE_PSYCHIC;
+        enum Type extra = phase < 2 ? TYPE_GHOST : phase == 2 ? TYPE_MYSTERY : TYPE_GRASS;
+        EXPECT_EQ(GetActiveGimmick(0), phase ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        ExpectMaxTypes(0, core, core, extra);
+        EXPECT_EQ(GetPublicDefense(0).core[0], core);
+        EXPECT_EQ(GetPublicDefense(0).added, extra == TYPE_MYSTERY ? PUBLIC_TYPE_ABSENT : extra);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Soak first applied during opposing Dynamax survives the third turn")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET) { MaxHP(1000); HP(1000); }
+        OPPONENT(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); }
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); MOVE(player, MOVE_SOAK); }
+        if (expire)
+        {
+            TURN { MOVE(opponent, MOVE_SCRATCH); }
+            TURN { MOVE(opponent, MOVE_SCRATCH); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(1), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        ExpectMaxTypes(1, TYPE_WATER, TYPE_WATER, TYPE_MYSTERY);
+        EXPECT_EQ(GetPublicDefense(1).core[0], TYPE_WATER);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Dynamax never refunds Burn Up or Double Shock")
+{
+    bool32 fire, expire;
+    for (u32 phase = 0; phase < 2; phase++)
+    {
+        PARAMETRIZE { fire = TRUE; expire = phase; }
+        PARAMETRIZE { fire = FALSE; expire = phase; }
+    }
+    GIVEN {
+        PLAYER(fire ? SPECIES_CHARIZARD : SPECIES_PIKACHU) { Level(20); }
+        OPPONENT(SPECIES_WOBBUFFET) { Level(100); }
+    } WHEN {
+        TURN { MOVE(player, fire ? MOVE_BURN_UP : MOVE_DOUBLE_SHOCK); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire)
+        {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        ExpectMaxTypes(0, TYPE_MYSTERY, fire ? TYPE_FLYING : TYPE_MYSTERY, TYPE_MYSTERY);
+        EXPECT_EQ(GetPublicDefense(0).core[0], fire ? TYPE_FLYING : PUBLIC_TYPE_ABSENT);
+        EXPECT(GetPublicDefense(0).certain);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Forecast keeps its foundation while weather changes during Dynamax")
+{
+    u32 phase;
+    PARAMETRIZE { phase = 0; }
+    PARAMETRIZE { phase = 1; }
+    PARAMETRIZE { phase = 2; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_RAIN_DANCE); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (phase)
+        {
+            TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, MOVE_SUNNY_DAY); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+        if (phase == 2)
+        {
+            TURN {}
+            TURN {}
+            TURN {}
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(0), phase ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        ExpectMaxTypes(0, phase == 0 ? TYPE_WATER : phase == 1 ? TYPE_FIRE : TYPE_DRAGON, TYPE_GROUND, TYPE_MYSTERY);
+        EXPECT_EQ(!!gBattleStruct->forecast[0].applied, phase != 2);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].foundation[0], TYPE_DRAGON);
+        EXPECT_EQ(GetPublicDefense(0).core[0], phase == 0 ? TYPE_WATER : phase == 1 ? PUBLIC_TYPE_UNKNOWN : TYPE_DRAGON);
+        EXPECT_EQ(GetPublicDefense(0).core[1], TYPE_GROUND);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Reflect Type survives ordinary Dynamax after its source leaves")
+{
+    GIVEN {
+        PLAYER(SPECIES_MEW);
+        OPPONENT(SPECIES_GARCHOMP);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_FORESTS_CURSE); }
+        TURN { MOVE(player, MOVE_REFLECT_TYPE); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); SWITCH(opponent, 1); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_MEW);
+        EXPECT_EQ(GetActiveGimmick(0), GIMMICK_NONE);
+        ExpectMaxTypes(0, TYPE_DRAGON, TYPE_GROUND, TYPE_GRASS);
+        EXPECT_EQ(GetPublicDefense(0).added, TYPE_GRASS);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Dynamax keeps universal Zen Mode and Rage Mode stats and grants")
+{
+    bool32 zen, expire;
+    for (u32 phase = 0; phase < 2; phase++)
+    {
+        PARAMETRIZE { zen = TRUE; expire = phase; }
+        PARAMETRIZE { zen = FALSE; expire = phase; }
+    }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) {
+            Ability(zen ? ABILITY_ZEN_MODE : ABILITY_RAGE_MODE); Nature(NATURE_HARDY);
+            HPIV(31); DefenseIV(31); AttackIV(31); Level(50); HP(91); DynamaxLevel(10);
+        }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (expire)
+        {
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+            TURN { MOVE(player, MOVE_CELEBRATE); }
+        }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(0), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ(player->hp, expire ? 91 : 182);
+        EXPECT_EQ(player->maxHP, expire ? 183 : 366);
+        EXPECT_EQ(GetVirtualModeAbility(0), zen ? ABILITY_ZEN_MODE : ABILITY_RAGE_MODE);
+        EXPECT_EQ(player->attack, zen ? 150 : 160);
+        EXPECT_EQ(player->defense, zen ? 150 : 115);
+        ExpectMaxTypes(0, TYPE_DRAGON, TYPE_GROUND, zen ? TYPE_PSYCHIC : TYPE_FIRE);
+        EXPECT_EQ(GetPublicDefense(0).added, zen ? TYPE_PSYCHIC : TYPE_FIRE);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Gigantamax still resets Soak on genuine form entry and return")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_CHARIZARD) { GigantamaxFactor(TRUE); }
+        OPPONENT(SPECIES_WOBBUFFET) { MaxHP(1000); HP(1000); }
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_SOAK); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); }
+        if (expire)
+        {
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, MOVE_SOAK); }
+            TURN { MOVE(player, MOVE_SCRATCH); }
+        }
+    } SCENE {
+        MESSAGE("Charizard transformed into the Water type!");
+        if (expire)
+            MESSAGE("Charizard transformed into the Water type!");
+    } THEN {
+        EXPECT_EQ(player->species, expire ? SPECIES_CHARIZARD : SPECIES_CHARIZARD_GMAX);
+        ExpectMaxTypes(0, TYPE_FIRE, TYPE_FLYING, TYPE_MYSTERY);
+        EXPECT(!GetPublicDefense(0).certain);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 native Forecast changes form and resets Soak during Dynamax")
+{
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_CASTFORM_NORMAL) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_SOAK); }
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); MOVE(opponent, MOVE_SUNNY_DAY); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_CASTFORM_SUNNY);
+        EXPECT_EQ(GetActiveGimmick(0), GIMMICK_NONE);
+        ExpectMaxTypes(0, TYPE_FIRE, TYPE_FIRE, TYPE_MYSTERY);
+        EXPECT_EQ(GetPublicDefense(0).core[0], TYPE_FIRE);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 early Dynamax exit never transfers or revives temporary typing")
+{
+    bool32 eject, faint;
+    PARAMETRIZE { eject = FALSE; faint = FALSE; }
+    PARAMETRIZE { eject = TRUE; faint = FALSE; }
+    PARAMETRIZE { eject = FALSE; faint = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_MEW) { Item(eject ? ITEM_EJECT_BUTTON : ITEM_NONE); HP(faint ? 1 : 100); }
+        PLAYER(SPECIES_PAWMOT);
+        OPPONENT(SPECIES_WOBBUFFET) { MaxHP(1000); HP(1000); }
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_SOAK); }
+        TURN { MOVE(player, MOVE_SCRATCH, gimmick: GIMMICK_DYNAMAX); }
+        if (eject || faint)
+            TURN { MOVE(player, MOVE_SCRATCH); MOVE(opponent, MOVE_SCRATCH); SEND_OUT(player, 1); }
+        else
+            TURN { SWITCH(player, 1); }
+        if (faint)
+            TURN { MOVE(player, MOVE_REVIVAL_BLESSING, partyIndex: 0); }
+        TURN { SWITCH(player, 0); }
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_MEW);
+        EXPECT_EQ(GetActiveGimmick(0), GIMMICK_NONE);
+        EXPECT(HasTrainerUsedGimmick(0, GIMMICK_DYNAMAX));
+        ExpectMaxTypes(0, TYPE_PSYCHIC, TYPE_PSYCHIC, TYPE_MYSTERY);
+        EXPECT_EQ(GetPublicDefense(0).core[0], TYPE_PSYCHIC);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].flags, PUBLIC_TYPE_VALID | PUBLIC_TYPE_SPECIES_RELATIVE);
+    }
+}
+
+SINGLE_BATTLE_TEST("ENG-016 Mimicry follows terrain changes and expiration during Dynamax")
+{
+    bool32 ends;
+    PARAMETRIZE { ends = TRUE; }
+    PARAMETRIZE { ends = FALSE; }
+    GIVEN {
+        PLAYER(SPECIES_STUNFISK_GALAR) { Ability(ABILITY_MIMICRY); }
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponent, MOVE_ELECTRIC_TERRAIN); }
+        TURN {}
+        TURN {}
+        TURN { MOVE(player, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, ends ? MOVE_CELEBRATE : MOVE_MISTY_TERRAIN); }
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(GetActiveGimmick(0), GIMMICK_NONE);
+        ExpectMaxTypes(0, ends ? TYPE_GROUND : TYPE_FAIRY, ends ? TYPE_STEEL : TYPE_FAIRY, TYPE_MYSTERY);
+        EXPECT_EQ(GetPublicDefense(0).certain, !ends);
+        EXPECT_EQ(GetPublicDefense(0).core[0], ends ? PUBLIC_TYPE_UNKNOWN : TYPE_FAIRY);
+    }
+}
+
+// Exercise recorded end-of-turn boundaries independently. A zero counter
+// alone cannot distinguish a reverted occupant from a stranded active Max.
+static void ExpectMaxClock(enum BattlerId holder, u32 remaining)
+{
+    enum BattlerId partner = GetPartnerBattler(holder);
+    EXPECT_EQ(gBattleStruct->dynamax.dynamaxTurns[holder], remaining);
+    EXPECT_EQ(gBattleStruct->dynamax.dynamaxTurns[partner], 0);
+    EXPECT_EQ(GetActiveGimmick(holder), remaining ? GIMMICK_DYNAMAX : GIMMICK_NONE);
+    EXPECT_EQ(GetActiveGimmick(partner), GIMMICK_NONE);
+    EXPECT(HasTrainerUsedGimmick(holder, GIMMICK_DYNAMAX));
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 Dynamax expires on turn three with or without a turn two Ally Switch")
+{
+    u32 turns = 1;
+    bool32 exchange = FALSE;
+    for (u32 n = 1; n <= 4; n++)
+    {
+        PARAMETRIZE { turns = n; exchange = FALSE; }
+        if (n > 1)
+            PARAMETRIZE { turns = n; exchange = TRUE; }
+    }
+    GIVEN {
+        PLAYER(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); HPIV(0); Level(50); DynamaxLevel(10); }
+        PLAYER(SPECIES_SNORLAX);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (turns >= 2)
+        {
+            if (exchange)
+                TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+            else
+                TURN {}
+        }
+        if (turns >= 3)
+            TURN {}
+        if (turns >= 4)
+            TURN {}
+    } THEN {
+        enum BattlerId mew = exchange ? 2 : 0;
+        enum BattlerId lax = GetPartnerBattler(mew);
+        EXPECT_EQ(gBattleMons[mew].species, SPECIES_MEW);
+        EXPECT_EQ(gBattleMons[lax].species, SPECIES_SNORLAX);
+        EXPECT_EQ(gBattlerPartyIndexes[mew], 0);
+        EXPECT_EQ(gBattlerPartyIndexes[lax], 1);
+        ExpectMaxClock(mew, turns < 3 ? 3 - turns : 0);
+        EXPECT_EQ(gBattleMons[mew].hp, turns < 3 ? 320 : 160);
+        EXPECT_EQ(gBattleMons[mew].maxHP, turns < 3 ? 320 : 160);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 opposing Dynamax moves right to left even on its final turn")
+{
+    bool32 last;
+    PARAMETRIZE { last = FALSE; }
+    PARAMETRIZE { last = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET);
+        PLAYER(SPECIES_SNORLAX);
+        OPPONENT(SPECIES_PSYDUCK);
+        OPPONENT(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); HPIV(0); Level(50); DynamaxLevel(10); }
+    } WHEN {
+        TURN { MOVE(opponentRight, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        if (last)
+            TURN {}
+        TURN { MOVE(opponentLeft, MOVE_ALLY_SWITCH); }
+    } THEN {
+        EXPECT_EQ(opponentLeft->species, SPECIES_MEW);
+        EXPECT_EQ(opponentRight->species, SPECIES_PSYDUCK);
+        EXPECT_EQ(gBattlerPartyIndexes[1], 1);
+        EXPECT_EQ(gBattlerPartyIndexes[3], 0);
+        ExpectMaxClock(1, last ? 0 : 1);
+        EXPECT_EQ(opponentLeft->hp, last ? 160 : 320);
+        EXPECT_EQ(opponentLeft->maxHP, last ? 160 : 320);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 Ally Switch on Dynamax turns one and three never restarts the countdown")
+{
+    u32 turns;
+    PARAMETRIZE { turns = 1; }
+    PARAMETRIZE { turns = 2; }
+    PARAMETRIZE { turns = 3; }
+    GIVEN {
+        // Match slots so the recorded actions still select the intended
+        // moves after the two occupants exchange positions.
+        PLAYER(SPECIES_MEW) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        PLAYER(SPECIES_SNORLAX) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        if (turns >= 2)
+            TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE); }
+        if (turns == 3)
+            TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); MOVE(playerRight, MOVE_CELEBRATE); }
+    } THEN {
+        enum BattlerId mew = turns == 3 ? 0 : 2;
+        EXPECT_EQ(gBattleMons[mew].species, SPECIES_MEW);
+        EXPECT_EQ(gBattlerPartyIndexes[mew], 0);
+        ExpectMaxClock(mew, 3 - turns);
+    }
+}
+
+MULTI_BATTLE_TEST("ENG-018 separate trainers cannot transfer a Dynamax countdown by Ally Switch")
+{
+    GIVEN {
+        PLAYER(SPECIES_MEW);
+        PARTNER(SPECIES_SNORLAX);
+        OPPONENT_A(SPECIES_WOBBUFFET);
+        OPPONENT_B(SPECIES_PSYDUCK);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+    } SCENE {
+        MESSAGE("Snorlax used Ally Switch!");
+        MESSAGE("But it failed!");
+    } THEN {
+        EXPECT_EQ(playerLeft->species, SPECIES_MEW);
+        EXPECT_EQ(playerRight->species, SPECIES_SNORLAX);
+        ExpectMaxClock(0, 1);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 Dynamax initializes at the destination of an earlier Ally Switch")
+{
+    u32 turns;
+    PARAMETRIZE { turns = 1; }
+    PARAMETRIZE { turns = 2; }
+    PARAMETRIZE { turns = 3; }
+    GIVEN {
+        PLAYER(SPECIES_MEW) { DynamaxLevel(0); Moves(MOVE_CELEBRATE); }
+        PLAYER(SPECIES_SNORLAX) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        for (u32 turn = 1; turn < turns; turn++)
+            TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(playerRight->species, SPECIES_MEW);
+        EXPECT_EQ(gBattlerPartyIndexes[2], 0);
+        ExpectMaxClock(2, 3 - turns);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 Gigantamax Charizard reverts form and HP on schedule after Ally Switch")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_CHARIZARD) { HPIV(0); Level(50); DynamaxLevel(10); GigantamaxFactor(TRUE); }
+        PLAYER(SPECIES_SNORLAX);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(opponentLeft, MOVE_SOAK, target: playerLeft); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        if (expire)
+            TURN {}
+    } THEN {
+        EXPECT_EQ(playerRight->species, expire ? SPECIES_CHARIZARD : SPECIES_CHARIZARD_GMAX);
+        EXPECT_EQ(playerRight->types[0], TYPE_FIRE);
+        EXPECT_EQ(playerRight->types[1], TYPE_FLYING);
+        EXPECT_EQ(playerRight->hp, expire ? 138 : 276);
+        EXPECT_EQ(playerRight->maxHP, expire ? 138 : 276);
+        ExpectMaxClock(2, expire ? 0 : 1);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 Forecast and the Dynamax clock follow Ally Switch through weather change and expiry")
+{
+    bool32 expire;
+    PARAMETRIZE { expire = FALSE; }
+    PARAMETRIZE { expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); Moves(MOVE_CELEBRATE, MOVE_RAIN_DANCE); }
+        PLAYER(SPECIES_MEW) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        if (expire)
+        {
+            TURN {
+                MOVE(playerLeft, MOVE_CELEBRATE);
+                MOVE(playerRight, MOVE_CELEBRATE);
+                MOVE(opponentLeft, MOVE_SUNNY_DAY);
+            }
+        }
+    } THEN {
+        EXPECT_EQ(playerRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(GetWeather(), expire ? B_WEATHER_SUN_NORMAL : B_WEATHER_RAIN_NORMAL);
+        ExpectMaxClock(2, expire ? 0 : 1);
+        ExpectMaxTypes(2, expire ? TYPE_FIRE : TYPE_WATER, TYPE_GROUND, TYPE_MYSTERY);
+        EXPECT(!gBattleStruct->forecast[0].applied);
+        EXPECT(gBattleStruct->forecast[2].applied);
+        EXPECT_EQ((u32)gBattleStruct->forecast[2].primary, TYPE_DRAGON);
+        EXPECT_EQ((u32)gBattleStruct->forecast[2].secondary, TYPE_GROUND);
+        EXPECT_EQ((u32)gBattleStruct->forecast[2].weather, expire ? BATTLE_WEATHER_SUN : BATTLE_WEATHER_RAIN);
+        EXPECT_EQ(gBattleStruct->publicSpecies[2], SPECIES_GARCHOMP);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].adaptation[0], expire ? PUBLIC_TYPE_UNKNOWN : TYPE_WATER);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].adaptation[1], TYPE_GROUND);
+    }
+}
+
+AI_DOUBLE_BATTLE_TEST("ENG-018 Ally Switch and normal Dynamax expiry preserve Soak in both Battle Scene settings")
+{
+    bool32 sceneOff, expire;
+    PARAMETRIZE { sceneOff = FALSE; expire = FALSE; }
+    PARAMETRIZE { sceneOff = FALSE; expire = TRUE; }
+    PARAMETRIZE { sceneOff = TRUE; expire = FALSE; }
+    PARAMETRIZE { sceneOff = TRUE; expire = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = sceneOff;
+        PLAYER(SPECIES_MEW) { Ability(ABILITY_SYNCHRONIZE); Moves(MOVE_CELEBRATE, MOVE_SOAK); }
+        PLAYER(SPECIES_SNORLAX) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_MAGIC_BOUNCE); Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_SOAK, target: opponentLeft); MOVE(playerRight, MOVE_CELEBRATE); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); MOVE(playerRight, MOVE_CELEBRATE); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        if (expire)
+            TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), sceneOff);
+        EXPECT_EQ(playerRight->species, SPECIES_MEW);
+        ExpectMaxClock(2, expire ? 0 : 1);
+        ExpectMaxTypes(2, TYPE_WATER, TYPE_WATER, TYPE_MYSTERY);
+        EXPECT_EQ(gBattleStruct->publicSpecies[0], SPECIES_SNORLAX);
+        EXPECT_EQ(gBattleStruct->publicSpecies[2], SPECIES_MEW);
+        EXPECT_EQ(GetPublicDefense(0).core[0], TYPE_NORMAL);
+        EXPECT_EQ(GetPublicDefense(2).core[0], TYPE_WATER);
+        EXPECT_EQ(gBattleStruct->publicTeraWeather[B_TRAINER_PLAYER], TYPE_NONE);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-018 early Dynamax exit after Ally Switch leaves no active Max on replacements or revival")
+{
+    enum { WITHDRAW, EJECT, FAINT, REVIVE } path;
+    PARAMETRIZE { path = WITHDRAW; }
+    PARAMETRIZE { path = EJECT; }
+    PARAMETRIZE { path = FAINT; }
+    PARAMETRIZE { path = REVIVE; }
+    GIVEN {
+        PLAYER(SPECIES_MEW) {
+            HP(path >= FAINT ? 1 : 100);
+            Item(path == EJECT ? ITEM_EJECT_BUTTON : ITEM_NONE);
+            Moves(MOVE_SCRATCH, MOVE_ALLY_SWITCH);
+        }
+        PLAYER(SPECIES_SNORLAX) { Moves(MOVE_SCRATCH, MOVE_ALLY_SWITCH); }
+        PLAYER(SPECIES_PAWMOT);
+        PLAYER(SPECIES_PIKACHU);
+        OPPONENT(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_SNORLAX) { MaxHP(1000); HP(1000); }
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_SCRATCH, target: opponentRight, gimmick: GIMMICK_DYNAMAX); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); MOVE(playerLeft, MOVE_SCRATCH, target: opponentRight); }
+        if (path == WITHDRAW)
+            TURN { SWITCH(playerRight, 2); }
+        else
+        {
+            TURN {
+                if (path == REVIVE)
+                    SWITCH(playerLeft, 3);
+                MOVE(playerRight, MOVE_SCRATCH, target: opponentRight);
+                MOVE(opponentLeft, MOVE_SCRATCH, target: playerRight);
+                SEND_OUT(playerRight, 2);
+            }
+        }
+        if (path == REVIVE)
+        {
+            TURN { MOVE(playerRight, MOVE_REVIVAL_BLESSING, partyIndex: 0); }
+            TURN { SWITCH(playerRight, 0); }
+        }
+    } THEN {
+        EXPECT_EQ(playerRight->species, path == REVIVE ? SPECIES_MEW : SPECIES_PAWMOT);
+        EXPECT_EQ(gBattlerPartyIndexes[2], path == REVIVE ? 0 : 2);
+        EXPECT_GT(playerRight->hp, 0);
+        ExpectMaxClock(2, 0);
+    }
+}

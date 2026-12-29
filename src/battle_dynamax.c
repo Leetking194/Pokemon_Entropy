@@ -201,6 +201,7 @@ void UndoDynamax(enum BattlerId battler)
     }
 
     // Makes sure there are no Dynamax flags set, including on switch / faint.
+    gBattleStruct->dynamax.dynamaxTurns[battler] = 0;
     SetActiveGimmick(battler, GIMMICK_NONE);
 
     // Undo form change if needed.

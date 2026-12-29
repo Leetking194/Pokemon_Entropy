@@ -1,5 +1,6 @@
 #include "global.h"
 #include "battle.h"
+#include "battle_scripts.h"
 #include "battle_controllers.h"
 #include "battle_ai_main.h"
 #include "battle_anim.h"
@@ -394,6 +395,13 @@ static u16 GetBattlePalaceTarget(enum BattlerId battler)
 }
 
 // Wait for the Pokémon to finish appearing out from the Poké Ball on send out
+void PublishBattlerSpecies(enum BattlerId battler, enum Species species)
+{
+    if (battler < gBattlersCount && species != SPECIES_NONE && species < NUM_SPECIES
+     && !HasAnyBattleFlags(BATTLE_TYPE_GHOST | BATTLE_TYPE_SAFARI | BATTLE_TYPE_CATCH_TUTORIAL))
+        gBattleStruct->publicSpecies[battler] = species;
+}
+
 void SpriteCB_WaitForBattlerBallReleaseAnim(struct Sprite *sprite)
 {
     u8 spriteId = sprite->data[1];
@@ -402,6 +410,13 @@ void SpriteCB_WaitForBattlerBallReleaseAnim(struct Sprite *sprite)
         return;
     if (gSprites[spriteId].invisible)
         return;
+
+    // The controller carried the send-out choice until the mon became visible.
+    if (sprite->data[3] != SPECIES_NONE)
+    {
+        PublishBattlerIntroduction(sprite->data[2], sprite->data[3]);
+        sprite->data[3] = SPECIES_NONE;
+    }
 
     if (gSprites[spriteId].animPaused)
     {
@@ -620,37 +635,43 @@ bool8 IsBattleSEPlaying(enum BattlerId battler)
     return TRUE;
 }
 
-void BattleLoadMonSpriteGfx(struct Pokemon *mon, enum BattlerId battler)
+// The graphics override takes precedence over the resolved mon for both
+// copies and form animations. Only the loader performs G-Max remapping.
+static enum Species SelectMonSpriteSpecies(enum BattlerId battler, struct Pokemon *resolvedMon)
 {
-    u32 personalityValue, paletteOffset;
-    bool32 isShiny;
-    enum Species species;
-    enum BattlerPosition position;
-    const u16 *paletteData;
-    struct Pokemon *illusionMon = GetIllusionMonPtr(battler);
-    if (illusionMon != NULL)
-        mon = illusionMon;
+    enum Species override = gBattleSpritesDataPtr->battlerData[battler].transformSpecies;
+    return override != SPECIES_NONE ? override : GetMonData(resolvedMon, MON_DATA_SPECIES);
+}
 
-    if (GetMonData(mon, MON_DATA_IS_EGG) || GetMonData(mon, MON_DATA_SPECIES) == SPECIES_NONE) // Don't load GFX of egg Pokémon.
-        return;
+static bool32 UsesSpecialPresentation(enum BattlerId battler)
+{
+    return HasAnyBattleFlags(BATTLE_TYPE_GHOST | BATTLE_TYPE_SAFARI | BATTLE_TYPE_CATCH_TUTORIAL)
+        || (gBattleScripting.monCaught && !IsOnPlayerSide(battler));
+}
 
-    isShiny = GetMonData(mon, MON_DATA_IS_SHINY);
-    species = GetMonData(mon, MON_DATA_SPECIES);
-    personalityValue = GetMonData(mon, MON_DATA_PERSONALITY);
+enum Species GetBattlerReshowSpecies(enum BattlerId battler, const struct Pokemon *mon)
+{
+    if (battler >= gBattlersCount || mon == NULL)
+        return SPECIES_NONE;
 
-    if (gBattleSpritesDataPtr->battlerData[battler].transformSpecies != SPECIES_NONE)
+    if (UsesSpecialPresentation(battler))
     {
-        species = gBattleSpritesDataPtr->battlerData[battler].transformSpecies;
-        // If battler has Gigantamax factor, try convert gfx to G-Max version
-        if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && GetMonData(mon, MON_DATA_GIGANTAMAX_FACTOR))
-            gBattleSpritesDataPtr->battlerData[battler].transformSpecies = species = GetGMaxTargetSpecies(species);
-
-        if (gBattleMons[battler].volatiles.transformed)
-        {
-            personalityValue = gTransformedPersonalities[battler];
-            isShiny = gTransformedShininess[battler];
-        }
+        struct Pokemon copy = *mon;
+        return GetMonData(&copy, MON_DATA_SPECIES);
     }
+
+    const struct Illusion *illusion = &gBattleStruct->illusion[battler];
+    if (!IsBattlerAlive(battler) || gBattleStruct->battlerState[battler].notOnField
+     || illusion->state == ILLUSION_NOT_SET || (illusion->state == ILLUSION_ON && illusion->mon == NULL))
+        return SPECIES_NONE;
+
+    return gBattleStruct->publicSpecies[battler];
+}
+
+static void LoadBattlerPicAndPalette(enum BattlerId battler, enum Species species, u32 personalityValue, bool32 isShiny)
+{
+    enum BattlerPosition position;
+    u32 paletteOffset;
 
     position = GetBattlerPosition(battler);
     HandleLoadSpecialPokePic(!IsOnPlayerSide(battler),
@@ -659,10 +680,7 @@ void BattleLoadMonSpriteGfx(struct Pokemon *mon, enum BattlerId battler)
 
     paletteOffset = OBJ_PLTT_ID(battler);
 
-    if (gBattleSpritesDataPtr->battlerData[battler].transformSpecies == SPECIES_NONE)
-        paletteData = GetMonFrontSpritePal(mon);
-    else
-        paletteData = GetMonSpritePalFromSpeciesAndPersonality(species, isShiny, personalityValue);
+    const u16 *paletteData = GetMonSpritePalFromSpeciesAndPersonality(species, isShiny, personalityValue);
 
     LoadPalette(paletteData, paletteOffset, PLTT_SIZE_4BPP);
     LoadPalette(paletteData, BG_PLTT_ID(8) + BG_PLTT_ID(battler), PLTT_SIZE_4BPP);
@@ -691,6 +709,67 @@ void BattleLoadMonSpriteGfx(struct Pokemon *mon, enum BattlerId battler)
         BlendPalette(paletteOffset, 16, 8, GetTeraTypeRGB(GetBattlerTeraType(battler)));
         CpuCopy32(gPlttBufferFaded + paletteOffset, gPlttBufferUnfaded + paletteOffset, PLTT_SIZEOF(16));
     }
+}
+
+void BattleLoadMonSpriteGfx(struct Pokemon *mon, enum BattlerId battler)
+{
+    u32 personalityValue;
+    bool32 isShiny;
+    enum Species species;
+    struct Pokemon *illusionMon = GetIllusionMonPtr(battler);
+    if (illusionMon != NULL)
+        mon = illusionMon;
+
+    if (GetMonData(mon, MON_DATA_IS_EGG) || GetMonData(mon, MON_DATA_SPECIES) == SPECIES_NONE) // Don't load GFX of egg Pokémon.
+        return;
+
+    isShiny = GetMonData(mon, MON_DATA_IS_SHINY);
+    species = SelectMonSpriteSpecies(battler, mon);
+    personalityValue = GetMonData(mon, MON_DATA_PERSONALITY);
+
+    if (gBattleSpritesDataPtr->battlerData[battler].transformSpecies != SPECIES_NONE)
+    {
+        // If battler has Gigantamax factor, try convert gfx to G-Max version
+        if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && GetMonData(mon, MON_DATA_GIGANTAMAX_FACTOR))
+            gBattleSpritesDataPtr->battlerData[battler].transformSpecies = species = GetGMaxTargetSpecies(species);
+
+        if (gBattleMons[battler].volatiles.transformed)
+        {
+            personalityValue = gTransformedPersonalities[battler];
+            isShiny = gTransformedShininess[battler];
+        }
+    }
+
+    LoadBattlerPicAndPalette(battler, species, personalityValue, isShiny);
+}
+
+// Restore an existing occupant only. A disguise donor can change form after
+// send-out, so it supplies the variant but never the restored species.
+void RestoreBattlerSpriteGfx(enum BattlerId battler)
+{
+    if (battler >= gBattlersCount || gBattlerPartyIndexes[battler] >= PARTY_SIZE)
+        return;
+
+    struct Pokemon *mon = GetBattlerMon(battler);
+    if (UsesSpecialPresentation(battler))
+    {
+        BattleLoadMonSpriteGfx(mon, battler);
+        return;
+    }
+
+    enum Species species = GetBattlerReshowSpecies(battler, mon);
+    if (species == SPECIES_NONE)
+        return;
+
+    if (gBattleMons[battler].volatiles.transformed)
+    {
+        LoadBattlerPicAndPalette(battler, species, gTransformedPersonalities[battler], gTransformedShininess[battler]);
+        return;
+    }
+
+    if (gBattleStruct->illusion[battler].state == ILLUSION_ON)
+        mon = gBattleStruct->illusion[battler].mon;
+    LoadBattlerPicAndPalette(battler, species, GetMonData(mon, MON_DATA_PERSONALITY), GetMonData(mon, MON_DATA_IS_SHINY));
 }
 
 void BattleGfxSfxDummy2(enum Species species)
@@ -891,7 +970,7 @@ void CopyBattleSpriteInvisibility(enum BattlerId battler)
     gBattleSpritesDataPtr->battlerData[battler].invisible = gSprites[gBattlerSpriteIds[battler]].invisible;
 }
 
-void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battlerDef, u8 changeType)
+enum Species HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battlerDef, u8 changeType)
 {
     u32 personalityValue, paletteOffset;
     enum Species targetSpecies;
@@ -943,7 +1022,21 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
         }
         else
         {
-            targetSpecies = GetMonData(monAtk, MON_DATA_SPECIES);
+            if (changeType == SPECIES_GFX_CHANGE_FORM_CHANGE
+             && (gBattlescriptCurrInstr == BattleScript_MaxEndWait || gBattlescriptCurrInstr == BattleScript_MaxEndRetWait)
+             && gBattleStruct->illusion[battlerAtk].state == ILLUSION_ON)
+            {
+                // Max ending refreshes the existing disguise. The donor can
+                // change form independently, so only take its pic variant.
+                targetSpecies = gBattleStruct->publicSpecies[battlerAtk];
+                monAtk = gBattleStruct->illusion[battlerAtk].mon;
+                if (monAtk == NULL || targetSpecies == SPECIES_NONE || targetSpecies >= NUM_SPECIES)
+                    return SPECIES_NONE;
+            }
+            else
+            {
+                targetSpecies = GetMonData(monAtk, MON_DATA_SPECIES);
+            }
             personalityValue = GetMonData(monAtk, MON_DATA_PERSONALITY);
             isShiny = GetMonData(monAtk, MON_DATA_IS_SHINY);
         }
@@ -992,6 +1085,7 @@ void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battle
 
     gSprites[gBattlerSpriteIds[battlerAtk]].y = GetBattlerSpriteDefault_Y(battlerAtk);
     StartSpriteAnim(&gSprites[gBattlerSpriteIds[battlerAtk]], 0);
+    return targetSpecies;
 }
 
 void BattleLoadSubstituteOrMonSpriteGfx(enum BattlerId battler, bool8 loadMonSprite)
@@ -1024,7 +1118,7 @@ void BattleLoadSubstituteOrMonSpriteGfx(enum BattlerId battler, bool8 loadMonSpr
     else
     {
         if (!IsContest())
-            BattleLoadMonSpriteGfx(GetBattlerMon(battler), battler);
+            RestoreBattlerSpriteGfx(battler);
     }
 }
 
@@ -1035,8 +1129,10 @@ void LoadBattleMonGfxAndAnimate(enum BattlerId battler, bool8 loadMonSprite, u8 
 
     if (!loadMonSprite)
         gSprites[spriteId].y = GetSubstituteSpriteDefault_Y(battler);
-    else
+    else if (IsContest() || UsesSpecialPresentation(battler))
         gSprites[spriteId].y = GetBattlerSpriteDefault_Y(battler);
+    else
+        gSprites[spriteId].y = GetBattlerSpriteFinal_Y(battler, gBattleStruct->publicSpecies[battler], FALSE);
 }
 
 void TrySetBehindSubstituteSpriteBit(enum BattlerId battler, enum Move move)

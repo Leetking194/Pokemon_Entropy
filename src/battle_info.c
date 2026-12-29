@@ -1,11 +1,15 @@
 #include "global.h"
 #include "battle_info.h"
+#include "battle_public_types.h"
+#include "battle_main.h"
 #include "battle.h"
 #include "battle_controllers.h"
 #include "battle_interface.h"
 #include "battle_gimmick.h"
+#include "battle_dynamax.h"
 #include "battle_setup.h"
 #include "battle_util.h"
+#include "battle_util2.h"
 #include "event_data.h"
 #include "bg.h"
 #include "data.h"
@@ -19,7 +23,7 @@
 #include "palette.h"
 #include "party_menu.h"
 #include "item.h"
-#include "frontier_util.h"
+#include "battle_partner.h"
 #include "link.h"
 #include "pokemon.h"
 #include "pokemon_icon.h"
@@ -72,8 +76,9 @@ struct BattleInfo
 struct BattleInfoCard
 {
     enum BattlerId battler;
-    s16 x;
-    s16 y;
+    // Fixed on-screen card origins. Signed content offsets are applied later.
+    u8 x;
+    u8 y;
     u8 hpBarSpriteId;
     u8 monIconSpriteId;
     u8 gimmickSpriteId;
@@ -81,6 +86,12 @@ struct BattleInfoCard
     u8 updateSpriteId;
     u8 hpBarLeftEndcapSpriteId;
     u8 hpBarRightEndcapSpriteId;
+};
+
+struct BattleInfoTyping
+{
+    struct PublicDefense defense;
+    u8 localAssignment;
 };
 
 struct BattleInfoMenuData
@@ -98,16 +109,24 @@ struct BattleInfoMenuData
     u8 gimmickSpriteId;
     u8 typeIconSpriteIds[2];
     u8 statPipSpriteIds[B_INFO_DETAIL_STAT_ROW_COUNT][B_INFO_DETAIL_STAT_PIPS_PER_ROW];
+    struct BattleInfoIdentity identities[MAX_BATTLERS_COUNT];
     struct BattleInfoCard cards[MAX_BATTLERS_COUNT];
     struct BattleInfo activeEffects[B_INFO_DETAIL_MAX_ACTIVE_EFFECTS];
     u8 activeEffectsCount;
     u8 effectsCursor;
     u8 effectsScrollbarSpriteId;
-    u16 effectsScroll;
-    u32 windowIds[WIN_DETAIL_COUNT];
+    u16 effectsScroll:15;
+    u16 effectsOverflow:1;
+    u8 windowIds[WIN_DETAIL_COUNT];
+    struct BattleInfoTyping typing[MAX_BATTLERS_COUNT];
     u16 bg0Tilemap[BG_SCREEN_SIZE];
     u16 bg1Tilemap[BG_SCREEN_SIZE];
 };
+
+STATIC_ASSERT(WINDOW_NONE <= 0xFF && DISPLAY_WIDTH <= 256 && DISPLAY_HEIGHT <= 256, BattleInfoCompactFields);
+STATIC_ASSERT(sizeof(struct BattleInfo) == 4, BattleInfoEffectSize);
+STATIC_ASSERT(B_INFO_DETAIL_MAX_ACTIVE_EFFECTS <= UINT8_MAX, BattleInfoEffectCountFits);
+STATIC_ASSERT(sizeof(struct BattleInfoMenuData) == 8804, BattleInfoMenuBudget);
 
 static EWRAM_DATA struct BattleInfoMenuData *sData = NULL;
 
@@ -124,7 +143,6 @@ static void Overview_ComputeRowLayout(u8 *outXs);
 static void Overview_InitCardValues(void);
 static void Overview_DrawCards(void);
 static void Overview_DrawCard(struct BattleInfoCard *card);
-static void Overview_PrintMonAndGender(struct BattleInfoCard *card, struct Pokemon *mon, enum Species species, u32 contentYOffset);
 static void CreateGimmickIndicator(struct BattleInfoCard *card, u32 iconCenterY);
 static void CreateMonAndStatusIcon(struct BattleInfoCard *card, enum Species species, u32 personality, u32 contentYOffset);
 static void CreateHpBar(struct BattleInfoCard *card, u32 contentYOffset);
@@ -144,16 +162,13 @@ static void Overview_UpdateOldSelectedCard(u32 oldSelectedIndex);
 static void Overview_UpdateNewSelectedCard(void);
 static void Overview_DrawNameBoxes(void);
 static void Overview_DrawLabels(void);
-static void Overview_DrawTrainerLabels(enum BattleSide side);
-static void Overview_DrawMultiTrainerLabels(enum BattleSide side);
 static void Overview_DrawTrainerLabelText(u32 windowId, const u8 *label, s32 labelX);
 static void Overview_FlushLabelWindow(u32 windowId);
 static void Overview_DrawMultiTrainerNameBoxes(enum BattleSide side);
-static void Overview_ComputeHeaderBoxAtCard(const struct BattleInfoCard *card, const u8 *label, u32 *outHeaderX, u32 *outWidth);
+static void Overview_ComputeHeaderBoxAtCard(u32 cardX, const u8 *label, u32 *outHeaderX, u32 *outWidth);
 static void Overview_DrawHeaderBoxAtCard(const struct BattleInfoCard *card, u32 top, const u8 *label);
 static void Overview_DrawHeaderBoxWidth(s32 x, u32 y, u32 width, enum BattleSide side);
 static const u8 *GetTrainerNameForBattler(enum BattlerId battler);
-static void Overview_CreateWindows(void);
 static void Overview_ClearWindows(void);
 static void Overview_InitCursor(void);
 static void Overview_UpdateCursorPos(void);
@@ -167,7 +182,7 @@ static void Detail_Exit(void);
 static void Detail_HandleInput(u8 taskId);
 static void Detail_CreateWindows(void);
 static void Detail_DestroyWindows(void);
-static void Detail_DrawStatLabels(void);
+static void Detail_RefreshStats(void);
 static void Detail_DrawItemAbilityWindow(void);
 static const u8 *GetGimmickIndicatorData(enum BattlerId battler, u32 *palTag);
 static void Detail_DestroyHpBar(void);
@@ -185,9 +200,9 @@ static void Detail_RefreshItemAbilityWindow(void);
 static void PrintHeldItemText(struct PrintText text, enum BattlerId battler);
 static void PrintAbilityText(struct PrintText text, enum BattlerId battler);
 static void Detail_RefreshHeader(void);
-static void Detail_PrintMonName(struct PrintText text, struct Pokemon *mon, s32 levelX);
-static void Detail_DisplayMonGender(struct PrintText text, struct Pokemon *mon, s32 genderX);
-static void Detail_DisplayMonLevel(struct PrintText text, struct Pokemon *mon, s32 levelX);
+static void Detail_PrintMonName(struct PrintText text, const struct BattleInfoIdentity *identity, s32 levelX);
+static void Detail_DisplayMonGender(struct PrintText text, const struct BattleInfoIdentity *identity, s32 genderX);
+static void Detail_DisplayMonLevel(struct PrintText text, const struct BattleInfoIdentity *identity, s32 levelX);
 static void Detail_DisplayGimmickIndicator(struct PrintText text);
 static void Detail_RefreshIcon(void);
 static void Detail_RefreshTypeIcons(void);
@@ -293,11 +308,11 @@ static const u8 sText_BattleInfo_DetailRButtonGlyph[] = _("{R_BUTTON}");
 
 static const u8 *const sBattleInfoDetailStatLabels[B_INFO_DETAIL_STAT_ROW_COUNT] =
 {
-    COMPOUND_STRING("Attack"),
-    COMPOUND_STRING("Defense"),
-    COMPOUND_STRING("Sp. Atk"),
-    COMPOUND_STRING("Sp. Def"),
-    COMPOUND_STRING("Speed"),
+    COMPOUND_STRING("Atk"),
+    COMPOUND_STRING("Def"),
+    COMPOUND_STRING("SpA"),
+    COMPOUND_STRING("SpD"),
+    COMPOUND_STRING("Spe"),
     COMPOUND_STRING("Accuracy"),
     COMPOUND_STRING("Evasion"),
 };
@@ -401,10 +416,80 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Encore"),
         COMPOUND_STRING("The Pokémon can only use {STR_VAR_1}.")
     },
+    [INFO_NATIVE_ZEN] =
+    {
+        COMPOUND_STRING("Zen Mode"),
+        COMPOUND_STRING("This form changes the Pokémon's base stats.")
+    },
+    [INFO_NATIVE_RAGE] =
+    {
+        COMPOUND_STRING("Rage Mode"),
+        COMPOUND_STRING("This form changes the Pokémon's base stats.")
+    },
+    [INFO_ZEN] =
+    {
+        COMPOUND_STRING("Zen Mode"),
+        COMPOUND_STRING("Lowers Speed to boost defenses and adds the Psychic type.")
+    },
+    [INFO_RAGE] =
+    {
+        COMPOUND_STRING("Rage Mode"),
+        COMPOUND_STRING("Boosts offenses and Speed and adds the Fire type.")
+    },
+    [INFO_ZEN_STATS] =
+    {
+        COMPOUND_STRING("Zen Mode"),
+        COMPOUND_STRING("Lowers Speed to boost defenses.")
+    },
+    [INFO_RAGE_STATS] =
+    {
+        COMPOUND_STRING("Rage Mode"),
+        COMPOUND_STRING("Boosts offenses and Speed.")
+    },
+    [INFO_COPIED_ZEN] =
+    {
+        COMPOUND_STRING("Zen Mode (Copied)"),
+        COMPOUND_STRING("Copied higher defenses and lower Speed.")
+    },
+    [INFO_COPIED_RAGE] =
+    {
+        COMPOUND_STRING("Rage Mode (Copied)"),
+        COMPOUND_STRING("Copied higher offensive stats and Speed.")
+    },
+    [INFO_GAS] =
+    {
+        COMPOUND_STRING("Neutralizing Gas"),
+        COMPOUND_STRING("Suppresses affected Abilities while the gas is present.")
+    },
+    [INFO_SUBSTITUTE] =
+    {
+        COMPOUND_STRING("Substitute"),
+        COMPOUND_STRING("A substitute protects this Pokémon from attacks and effects.")
+    },
+    [INFO_TRANSFORMED] =
+    {
+        COMPOUND_STRING("Transformed"),
+        COMPOUND_STRING("Copied another Pokémon's form and battle properties.")
+    },
+    [INFO_DYNAMAX] =
+    {
+        COMPOUND_STRING("Dynamax"),
+        COMPOUND_STRING("Raises HP and enables Max Moves.")
+    },
+    [INFO_GIGANTAMAX] =
+    {
+        COMPOUND_STRING("Gigantamax"),
+        COMPOUND_STRING("Raises HP and enables its G-Max Move.")
+    },
+    [INFO_SLOW_START] =
+    {
+        COMPOUND_STRING("Slow Start"),
+        COMPOUND_STRING("Reduces Attack and Speed for the first five turns.")
+    },
     [INFO_NO_ABILITY] =
     {
-        COMPOUND_STRING("No Ability"),
-        COMPOUND_STRING("The Pokémon's Ability loses its effect.")
+        COMPOUND_STRING("Ability Suppressed"),
+        COMPOUND_STRING("This Pokémon's Ability has been suppressed.")
     },
     [INFO_TORMENT] =
     {
@@ -531,6 +616,16 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Cursed"),
         COMPOUND_STRING("The Pokémon loses 1/4 of its max HP at the end of every turn.")
     },
+    [INFO_ADDED_UNKNOWN] =
+    {
+        COMPOUND_STRING("Added ?"),
+        COMPOUND_STRING("Additional typing is uncertain.")
+    },
+    [INFO_ADDED_OTHER] =
+    {
+        COMPOUND_STRING("Added"),
+        COMPOUND_STRING("The Pokémon has an additional type.")
+    },
     [INFO_ADDED_PSYCHIC] =
     {
         COMPOUND_STRING("Added Psychic"),
@@ -543,7 +638,7 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
     },
     [INFO_TRICK_OR_TREAT] =
     {
-        COMPOUND_STRING("Trick-or-Treating"),
+        COMPOUND_STRING("Added Ghost"),
         COMPOUND_STRING("The Pokémon gains the Ghost type.")
     },
     [INFO_LIGHT_SCREEN] =
@@ -583,7 +678,7 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
     },
     [INFO_FORESTS_CURSE] =
     {
-        COMPOUND_STRING("Forest's Curse"),
+        COMPOUND_STRING("Added Grass"),
         COMPOUND_STRING("The Pokémon gains the Grass type.")
     },
     [INFO_LEECH_SEED] =
@@ -1207,9 +1302,135 @@ static const struct WindowTemplate sBattleInfoDetailWindowTemplates[WIN_DETAIL_C
     },
 };
 
+bool32 GetBattleInfoIdentity(enum BattlerId battler, struct BattleInfoIdentity *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!gMain.inBattle || gBattleStruct == NULL || gBattlersCount > MAX_BATTLERS_COUNT || (u32)battler >= gBattlersCount
+     || (gBattleScripting.monCaught && !IsOnPlayerSide(battler))
+     || HasAnyBattleFlags(BATTLE_TYPE_GHOST | BATTLE_TYPE_SAFARI | BATTLE_TYPE_CATCH_TUTORIAL)
+     || GetBattlerPosition(battler) >= MAX_POSITION_COUNT || GetBattlerAtPosition(GetBattlerPosition(battler)) != battler
+     || !IsBattlerAlive(battler) || gBattleStruct->battlerState[battler].notOnField
+     || gBattlerPartyIndexes[battler] >= PARTY_SIZE)
+        return FALSE;
+
+    enum Species species = gBattleStruct->publicSpecies[battler];
+    if (species == SPECIES_NONE || species >= NUM_SPECIES || species == SPECIES_EGG)
+        return FALSE;
+
+    const struct Pokemon *occupant = GetBattlerMon(battler);
+    if (occupant->level == 0 || occupant->level > MAX_LEVEL)
+        return FALSE;
+    const struct Pokemon *label = occupant;
+    const struct Illusion *illusion = &gBattleStruct->illusion[battler];
+    if (illusion->state == ILLUSION_ON)
+    {
+        const struct Pokemon *party = GetBattlerParty(battler);
+        u32 i;
+        for (i = 0; i < PARTY_SIZE; i++)
+            if (illusion->mon == &party[i])
+                break;
+        if (i == PARTY_SIZE || illusion->mon == occupant)
+            return FALSE;
+        label = illusion->mon;
+    }
+    else if (illusion->state != ILLUSION_OFF)
+    {
+        return FALSE;
+    }
+
+    // Healthbox level belongs to the occupant. Secure label reads operate
+    // exclusively on a copy, even when the disguise donor is now on field.
+    if (!label->box.hasSpecies || label->box.isEgg || label->box.isBadEgg)
+        return FALSE;
+    struct Pokemon copy = *label;
+    u8 nickname[POKEMON_NAME_LENGTH + 1];
+    out->gender = GetHealthboxLabel(&copy, nickname);
+    StringCopy(out->nickname, nickname);
+    out->level = occupant->level;
+    out->species = species;
+
+    // Resolve Unown now. For sexually dimorphic icons only the low-byte
+    // gender comparison matters. Unown A must retain selector zero.
+    u32 personality = gBattleMons[battler].volatiles.transformed ? gTransformedPersonalities[battler] : copy.box.personality;
+    out->iconSpecies = GetIconSpecies(species, personality);
+    if (gSpeciesInfo[species].iconSpriteFemale != NULL && !IsPersonalityFemale(species, personality))
+        out->iconVariant = 255;
+    return TRUE;
+}
+
+bool32 CaptureBattleInfoIdentities(struct BattleInfoIdentity identities[static MAX_BATTLERS_COUNT])
+{
+    memset(identities, 0, sizeof(*identities) * MAX_BATTLERS_COUNT);
+    if (!gMain.inBattle || gBattleStruct == NULL || gBattlersCount == 0 || gBattlersCount > MAX_BATTLERS_COUNT)
+        return FALSE;
+    for (u32 i = 0; i < gBattlersCount; i++)
+    {
+        if (IsBattlerAlive(i) && !GetBattleInfoIdentity(i, &identities[i]))
+        {
+            memset(identities, 0, sizeof(*identities) * MAX_BATTLERS_COUNT);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+bool32 CanOpenBattleInfo(void)
+{
+    // Ghost battles lack published identities even after a Silph Scope reveal.
+    return B_INFO_ENABLED
+        && !HasAnyBattleFlags(BATTLE_TYPE_GHOST)
+        && !(B_BATTLE_INFO_BUTTON == L_BUTTON && gSaveBlock2Ptr->optionsButtonMode == OPTIONS_BUTTON_MODE_L_EQUALS_A);
+}
+
+static bool32 BattleInfo_IsLocalBattler(enum BattlerId battler);
+
+static bool32 IsDisplayType(u32 type)
+{
+    return type > TYPE_NONE && type < TYPE_STELLAR && type != TYPE_MYSTERY;
+}
+
+static u8 LocalMembership(enum Type type)
+{
+    return IsDisplayType(type) ? type : PUBLIC_TYPE_ABSENT;
+}
+
+// The session already validated the living occupants and their identities.
+// Capture once, while the battle controllers and mandatory indicators are live.
+static struct BattleInfoTyping CaptureBattleInfoTyping(enum BattlerId battler)
+{
+    if (!BattleInfo_IsLocalBattler(battler))
+        return (struct BattleInfoTyping){ .defense = GetPublicDefense(battler) };
+
+    enum Type types[3];
+    GetBattlerTypes(battler, FALSE, types);
+    bool32 active = GetActiveGimmick(battler) == GIMMICK_TERA;
+    bool32 charged = FlagGet(B_FLAG_TERA_ORB_CHARGED);
+    enum Type tera = active || charged ? GetBattlerTeraType(battler) : TYPE_NONE;
+    struct PublicTypeRecord exact = {
+        .foundation = { LocalMembership(types[0]), LocalMembership(types[1]) },
+        .added = LocalMembership(types[2]),
+        .tera = active ? tera : TYPE_NONE,
+        .flags = PUBLIC_TYPE_VALID,
+    };
+    return (struct BattleInfoTyping){
+        .defense = ProjectPublicDefense(exact),
+        .localAssignment = charged && (IsDisplayType(tera) || tera == TYPE_STELLAR) ? tera : TYPE_NONE,
+    };
+}
+
 void CB2_BattleInfoFromBattle(void)
 {
-    sData = AllocZeroed(sizeof(struct BattleInfoMenuData));
+    struct BattleInfoTyping typing[MAX_BATTLERS_COUNT] = {0};
+    struct BattleInfoIdentity identities[MAX_BATTLERS_COUNT];
+    // Capture the whole session before teardown. Never draw a partial
+    // set of cards or recover an unpublished face from its party slot.
+    bool32 ready = CaptureBattleInfoIdentities(identities);
+    if (ready)
+        for (u32 b = 0; b < gBattlersCount; b++)
+            if (identities[b].species != SPECIES_NONE)
+                typing[b] = CaptureBattleInfoTyping(b);
+    CloseMainBattleScreen();
+    sData = ready ? AllocZeroed(sizeof(struct BattleInfoMenuData)) : NULL;
 
     if (sData == NULL)
     {
@@ -1217,6 +1438,8 @@ void CB2_BattleInfoFromBattle(void)
         return;
     }
 
+    memcpy(sData->identities, identities, sizeof(identities));
+    memcpy(sData->typing, typing, sizeof(typing));
     SetMainCallback2(CB2_BattleInfoMenu);
 }
 
@@ -1398,7 +1621,7 @@ static void BattleInfoInit(void)
     LoadSpriteSheet(&sSpriteSheet_BattleInfoDetailEffectsScrollbar);
     LoadSpriteSheet(&sSpriteSheet_BattleInfoCursor);
     LoadIndicatorSpritesGfx();
-    Overview_CreateWindows();
+    InitWindows(sBattleInfoMenuWindowTemplates);
     Overview_Enter();
 }
 
@@ -1406,7 +1629,6 @@ static void Overview_Enter(void)
 {
     sData->page = B_INFO_PAGE_OVERVIEW;
     LoadBackdropAssets();
-    Overview_ClearWindows();
     Overview_InitCardValues();
     Overview_DrawBackground();
     Overview_DrawCards();
@@ -1426,15 +1648,10 @@ static void Overview_Exit(void)
     Overview_ClearWindows();
 }
 
-static void Overview_CreateWindows(void)
-{
-    InitWindows(sBattleInfoMenuWindowTemplates);
-    Overview_ClearWindows();
-}
-
 static void Overview_ClearWindows(void)
 {
-    for (u32 i = 0; i < GetCardCount(); i++)
+    // The two label and two card windows exist even in singles.
+    for (u32 i = WIN_LABEL_TOP; i <= WIN_ROW_PLAYER; i++)
     {
         FillWindowPixelBuffer(i, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
         ClearWindowTilemap(i);
@@ -1460,7 +1677,7 @@ static void Detail_Enter(void)
     CopyBgTilemapBufferToVram(B_INFO_TEXT_BG);
     Detail_CreateWindows();
     Detail_DrawBoxRow();
-    Detail_DrawStatLabels();
+    Detail_RefreshStats();
     Detail_DrawItemAbilityWindow();
     Detail_InitEffectsList();
     Detail_CreateStatPips();
@@ -1470,9 +1687,16 @@ static void Detail_Enter(void)
     Detail_RefreshIcon();
     Detail_RefreshHpBar();
     Detail_RefreshStatusIcon();
-    Detail_RefreshTypeIcons();
     ShowBg(B_INFO_BACKDROP_BG);
     ShowBg(B_INFO_TEXT_BG);
+}
+
+static void Detail_ResetEffects(void)
+{
+    sData->activeEffectsCount = 0;
+    sData->effectsCursor = 0;
+    sData->effectsScroll = 0;
+    sData->effectsOverflow = FALSE;
 }
 
 static void Detail_Exit(void)
@@ -1487,9 +1711,7 @@ static void Detail_Exit(void)
     DestroySpriteById(&sData->effectsScrollbarSpriteId);
     DestroySpriteById(&sData->cursorSpriteId);
     Detail_DestroyIconSprite();
-    sData->activeEffectsCount = 0;
-    sData->effectsCursor = 0;
-    sData->effectsScroll = 0;
+    Detail_ResetEffects();
 
     FillBgTilemapBufferRect(B_INFO_TEXT_BG, 0, 0, 0, B_INFO_TILEMAP_WIDTH, B_INFO_TILEMAP_HEIGHT, 0);
     CopyBgTilemapBufferToVram(B_INFO_TEXT_BG);
@@ -1540,7 +1762,65 @@ static void Detail_DestroyWindows(void)
     CopyBgTilemapBufferToVram(B_INFO_TEXT_BG);
 }
 
-static void Detail_DrawStatLabels(void)
+static bool32 BattleInfo_IsLocalBattler(enum BattlerId battler)
+{
+    return (u32)battler < MAX_BATTLERS_COUNT
+        && battler < gBattlersCount
+        && GetBattlerPosition(battler) < MAX_POSITION_COUNT
+        && IsOnPlayerSide(battler)
+        && gBattlerBattleController[battler] == BATTLE_CONTROLLER_PLAYER
+        && IsBattlerAlive(battler);
+}
+
+s32 FormatBattleInfoStat(u8 dst[static BATTLE_INFO_STAT_TEXT_SIZE], enum BattlerId battler, u32 row)
+{
+    dst[0] = EOS;
+    if (row >= ARRAY_COUNT(sBattleInfoDetailStatIds) || !BattleInfo_IsLocalBattler(battler))
+        return -1;
+
+    // Stored replacements and snapshots are already reflected here. Stages have their own pips.
+    const struct BattlePokemon *mon = &gBattleMons[battler];
+    u16 value;
+    switch (sBattleInfoDetailStatIds[row])
+    {
+    case STAT_ATK:   value = mon->attack; break;
+    case STAT_DEF:   value = mon->defense; break;
+    case STAT_SPATK: value = mon->spAttack; break;
+    case STAT_SPDEF: value = mon->spDefense; break;
+    case STAT_SPEED: value = mon->speed; break;
+    default: return -1;
+    }
+
+    ConvertIntToDecimalStringN(dst, value, STR_CONV_MODE_LEFT_ALIGN, 5);
+    s32 width = GetStringWidth(FONT_SMALL_NARROW, dst, 0);
+    if (width <= 0 || width > 25)
+    {
+        dst[0] = EOS;
+        return -1;
+    }
+    return 46 - width;
+}
+
+s32 FormatBattleInfoHP(u8 dst[static BATTLE_INFO_HP_TEXT_SIZE], enum BattlerId battler)
+{
+    dst[0] = EOS;
+    if (!BattleInfo_IsLocalBattler(battler))
+        return -1;
+
+    const struct BattlePokemon *mon = &gBattleMons[battler];
+    u8 *end = ConvertIntToDecimalStringN(dst, mon->hp, STR_CONV_MODE_LEFT_ALIGN, 5);
+    *end++ = CHAR_SLASH;
+    ConvertIntToDecimalStringN(end, mon->maxHP, STR_CONV_MODE_LEFT_ALIGN, 5);
+    s32 width = GetStringWidth(FONT_SMALL_NARROWER, dst, 0);
+    if (width <= 0 || width > 44)
+    {
+        dst[0] = EOS;
+        return -1;
+    }
+    return 49 + (44 - width) / 2;
+}
+
+static void Detail_RefreshStats(void)
 {
     u32 windowId = sData->windowIds[WIN_DETAIL_STATS];
     Detail_ResetWithTransparentTextColor(windowId);
@@ -1552,6 +1832,11 @@ static void Detail_DrawStatLabels(void)
             sTextColor_BattleInfo_Default, TEXT_SKIP_DRAW,
             sBattleInfoDetailStatLabels[i]
         );
+        u8 number[BATTLE_INFO_STAT_TEXT_SIZE];
+        s32 x = FormatBattleInfoStat(number, GetSelectedBattler(), i);
+        if (x >= 0)
+            AddTextPrinterParameterized4(windowId, FONT_SMALL_NARROW, x, Detail_GetStatRowTextY(i),
+                                         0, 0, sTextColor_BattleInfo_Default, TEXT_SKIP_DRAW, number);
     }
     PutWindowTilemap(windowId);
     CopyWindowToVram(windowId, COPYWIN_FULL);
@@ -1712,10 +1997,9 @@ static void Detail_RefreshTeraTypeIndicator(void)
 
     Detail_DestroyTeraTypeIndicator();
 
-    if (!FlagGet(B_FLAG_TERA_ORB_CHARGED))
+    u8 teraType = sData->typing[GetSelectedBattler()].localAssignment;
+    if (teraType == TYPE_NONE)
         return;
-
-    enum Type teraType = GetBattlerTeraType(GetSelectedBattler());
     const u32 *indicatorData = GetTeraIndicatorSpriteSrc(teraType);
     if (indicatorData == NULL)
         return;
@@ -1738,6 +2022,18 @@ static void Detail_RefreshTeraTypeIndicator(void)
 
 static const u8 *GetGimmickIndicatorData(enum BattlerId battler, u32 *palTag)
 {
+    // Both overview and detail use this selector. Never let the generic
+    // Tera branch recover an unobserved assignment on return.
+    u8 tera = sData->typing[battler].defense.tera;
+    *palTag = TAG_NONE;
+    if (IsDisplayType(tera) || tera == TYPE_STELLAR)
+    {
+        *palTag = TAG_TERA_INDICATOR_PAL;
+        return (const u8 *)GetTeraIndicatorSpriteSrc(tera);
+    }
+    if (tera == PUBLIC_TYPE_UNKNOWN || GetActiveGimmick(battler) == GIMMICK_TERA)
+        return NULL;
+
     const u32 *indicatorData = GetIndicatorSpriteSrc(battler);
 
     *palTag = GetIndicatorPalTag(battler);
@@ -1784,6 +2080,69 @@ static void Detail_RefreshGimmickIndicator(void)
         gSprites[sData->gimmickSpriteId].oam.priority = 0;
 }
 
+// One bit per pixel, high bit on the left. Leave a pixel for the black outline.
+static const u8 sAvailableMark[8] = {
+    0b00000000,
+    0b00000010,
+    0b00000110,
+    0b00001100,
+    0b01011000,
+    0b01110000,
+    0b00100000,
+    0b00000000,
+};
+
+static const u8 sSuppressedMark[8] = {
+    0b00000000,
+    0b01000010,
+    0b01100110,
+    0b00111100,
+    0b00111100,
+    0b01100110,
+    0b01000010,
+    0b00000000,
+};
+
+static void DrawAvailabilityMark(u32 windowId, u32 left, u32 top, bool32 available)
+{
+    const u8 *rows = available ? sAvailableMark : sSuppressedMark;
+    u8 color = available ? B_INFO_TEXT_COLOR_GREEN : B_INFO_TEXT_COLOR_RED;
+
+    for (u32 y = 0; y < 8; y++)
+    {
+        u32 outline = (rows[y] << 1) | (rows[y] >> 1);
+        if (y > 0)
+            outline |= rows[y - 1];
+        if (y < 7)
+            outline |= rows[y + 1];
+
+        for (u32 x = 0; x < 8; x++)
+        {
+            u32 bit = 0x80 >> x;
+            if (rows[y] & bit)
+                FillWindowPixelRect(windowId, color, left + x, top + y, 1, 1);
+            else if (outline & bit)
+                FillWindowPixelRect(windowId, B_INFO_TEXT_COLOR_BLACK, left + x, top + y, 1, 1);
+        }
+    }
+}
+
+// Called only for visible rows, after the shared header has been cleared and printed.
+void DrawBattleInfoAvailability(u32 windowId, enum BattlerId battler)
+{
+    if (!BattleInfo_IsLocalBattler(battler))
+        return;
+
+    struct BattlerEffects effects = InspectBattlerEffects(battler);
+    if (!effects.valid)
+        return;
+
+    if (effects.item != ITEM_NONE && effects.rawHoldEffect != HOLD_EFFECT_NONE)
+        DrawAvailabilityMark(windowId, 100, 37, effects.holdEffect != HOLD_EFFECT_NONE);
+    if (effects.rawAbility != ABILITY_NONE)
+        DrawAvailabilityMark(windowId, 100, 60, effects.ability != ABILITY_NONE);
+}
+
 static void Detail_RefreshItemAbilityWindow(void)
 {
     enum BattlerId battler = GetSelectedBattler();
@@ -1802,7 +2161,14 @@ static void Detail_RefreshItemAbilityWindow(void)
 
         PrintHeldItemText(text, battler);
         PrintAbilityText(text, battler);
+        DrawBattleInfoAvailability(windowId, battler);
     }
+
+    u8 hp[BATTLE_INFO_HP_TEXT_SIZE];
+    s32 x = FormatBattleInfoHP(hp, battler);
+    if (x >= 0)
+        AddTextPrinterParameterized4(windowId, FONT_SMALL_NARROWER, x, 77,
+                                     0, 0, sTextColor_BattleInfo_Default, TEXT_SKIP_DRAW, hp);
 
     Detail_DrawLRButtonGlyphs();
     PutWindowTilemap(windowId);
@@ -1843,16 +2209,37 @@ static void PrintAbilityText(struct PrintText text, enum BattlerId battler)
 }
 #undef MAX_VALUE_WIDTH
 
+void FormatBattleInfoLevel(u8 dst[static BATTLE_INFO_LEVEL_TEXT_SIZE], u32 level)
+{
+    dst[0] = CHAR_EXTRA_SYMBOL;
+    dst[1] = CHAR_LV_2;
+    ConvertIntToDecimalStringN(dst + 2, level, STR_CONV_MODE_LEFT_ALIGN, 3);
+}
+
 static void Detail_RefreshHeader(void)
 {
     u32 windowId = sData->windowIds[WIN_DETAIL_HEADER];
-    struct Pokemon *mon = GetBattlerMon(GetSelectedBattler());
+    const struct BattleInfoIdentity *identity = &sData->identities[GetSelectedBattler()];
 
     Detail_ResetWithTransparentTextColor(windowId);
-    s32 genderX = WindowWidthPx(windowId) - 2 - B_INFO_GENDER_W;
-    u8 maxLevelText[2] = { CHAR_EXTRA_SYMBOL, CHAR_LV_2 };
+    DrawBattleInfoDetailLabel(windowId, identity);
+    Detail_RefreshTypeIcons();
+    Detail_DisplayGimmickIndicator((struct PrintText){
+        .windowId = windowId,
+        .color = sTextColor_BattleInfo_Default,
+        .speed = TEXT_SKIP_DRAW,
+    });
 
-    ConvertIntToDecimalStringN(maxLevelText + 2, 999, STR_CONV_MODE_LEFT_ALIGN, 3);
+    PutWindowTilemap(windowId);
+    CopyWindowToVram(windowId, COPYWIN_FULL);
+}
+
+void DrawBattleInfoDetailLabel(u32 windowId, const struct BattleInfoIdentity *identity)
+{
+    s32 genderX = WindowWidthPx(windowId) - 2 - B_INFO_GENDER_W;
+    u8 maxLevelText[BATTLE_INFO_LEVEL_TEXT_SIZE];
+
+    FormatBattleInfoLevel(maxLevelText, 999);
 
     s32 levelMaxWidth = GetStringWidth(FONT_SMALL, maxLevelText, 0);
     s32 levelX = genderX - 2 - levelMaxWidth;
@@ -1864,19 +2251,14 @@ static void Detail_RefreshHeader(void)
         .speed = TEXT_SKIP_DRAW,
     };
 
-    Detail_PrintMonName(text, mon, levelX);
-    Detail_DisplayMonGender(text, mon, genderX);
-    Detail_DisplayMonLevel(text, mon, levelX);
-    Detail_DisplayGimmickIndicator(text);
-
-    PutWindowTilemap(windowId);
-    CopyWindowToVram(windowId, COPYWIN_FULL);
+    Detail_PrintMonName(text, identity, levelX);
+    Detail_DisplayMonGender(text, identity, genderX);
+    Detail_DisplayMonLevel(text, identity, levelX);
 }
 
-static void Detail_PrintMonName(struct PrintText text, struct Pokemon *mon, s32 levelX)
+static void Detail_PrintMonName(struct PrintText text, const struct BattleInfoIdentity *identity, s32 levelX)
 {
-    u8 monName[POKEMON_NAME_LENGTH + 1];
-    GetMonData(mon, MON_DATA_NICKNAME, monName);
+    const u8 *monName = identity->nickname;
     u32 maxNameWidth = max(levelX - 4, 16);
     text.font = GetFontIdToFit(monName, FONT_NORMAL, 0, maxNameWidth);
     text.left = 4;
@@ -1885,9 +2267,9 @@ static void Detail_PrintMonName(struct PrintText text, struct Pokemon *mon, s32 
     PrintTextOnWindow(&text);
 }
 
-static void Detail_DisplayMonGender(struct PrintText text, struct Pokemon *mon, s32 genderX)
+static void Detail_DisplayMonGender(struct PrintText text, const struct BattleInfoIdentity *identity, s32 genderX)
 {
-    enum Gender gender = GetMonGender(mon);
+    enum Gender gender = identity->gender;
 
     if (gender == MON_MALE || gender == MON_FEMALE)
     {
@@ -1904,11 +2286,11 @@ static void Detail_DisplayMonGender(struct PrintText text, struct Pokemon *mon, 
     }
 }
 
-static void Detail_DisplayMonLevel(struct PrintText text, struct Pokemon *mon, s32 levelX)
+static void Detail_DisplayMonLevel(struct PrintText text, const struct BattleInfoIdentity *identity, s32 levelX)
 {
-    u32 level = GetMonData(mon, MON_DATA_LEVEL);
-    u8 levelText[2] = { CHAR_EXTRA_SYMBOL, CHAR_LV_2 };
-    ConvertIntToDecimalStringN(levelText + 2, level, STR_CONV_MODE_LEFT_ALIGN, 3);
+    u32 level = identity->level;
+    u8 levelText[BATTLE_INFO_LEVEL_TEXT_SIZE];
+    FormatBattleInfoLevel(levelText, level);
 
     text.font = FONT_SMALL;
     text.left = levelX;
@@ -1921,7 +2303,7 @@ static void Detail_DisplayGimmickIndicator(struct PrintText text)
 {
     Detail_DestroyGimmickIndicator();
 
-    if (FlagGet(B_FLAG_TERA_ORB_CHARGED) && IsOnPlayerSide(GetSelectedBattler()))
+    if (sData->typing[GetSelectedBattler()].localAssignment != TYPE_NONE)
     {
         text.font = FONT_SMALL_NARROWER;
         text.left = 2;
@@ -1940,17 +2322,9 @@ static void Detail_DisplayGimmickIndicator(struct PrintText text)
 
 static void Detail_RefreshIcon(void)
 {
-    struct Pokemon *mon;
-    enum Species species;
-    u32 personality;
-
+    const struct BattleInfoIdentity *identity = &sData->identities[GetSelectedBattler()];
     Detail_DestroyIconSprite();
-
-    mon = GetBattlerMon(GetSelectedBattler());
-    species = GetMonData(mon, MON_DATA_SPECIES_OR_EGG);
-    personality = GetMonData(mon, MON_DATA_PERSONALITY);
-
-    sData->iconSpriteId = CreateMonIcon(species, SpriteCB_MonIcon, 33, 52, 0, personality);
+    sData->iconSpriteId = CreateMonIcon(identity->iconSpecies, SpriteCB_MonIcon, 33, 52, 0, identity->iconVariant);
     if (sData->iconSpriteId != SPRITE_NONE)
         gSprites[sData->iconSpriteId].oam.priority = 0;
 }
@@ -1961,40 +2335,52 @@ static void Detail_DestroyTypeIcons(void)
         DestroySpriteById(&sData->typeIconSpriteIds[i]);
 }
 
+static void PrintTypeHint(u32 windowId, u32 x, u32 y, const u8 *string)
+{
+    struct PrintText text = {
+        .windowId = windowId, .left = x, .top = y,
+        .font = FONT_SMALL_NARROWER, .color = sTextColor_BattleInfo_Default,
+        .speed = TEXT_SKIP_DRAW, .string = string,
+    };
+    PrintTextOnWindow(&text);
+}
+
+// Called after clearing the merged header, before its single VRAM copy.
 static void Detail_RefreshTypeIcons(void)
 {
-    enum BattlerId battler = GetSelectedBattler();
-    enum Type types[3];
-    GetBattlerTypes(battler, FALSE, types);
-    enum Type type1 = types[0];
-    enum Type type2 = types[1];
+    const struct PublicDefense *view = &sData->typing[GetSelectedBattler()].defense;
     u32 windowId = sData->windowIds[WIN_DETAIL_HEADER];
-
     Detail_DestroyTypeIcons();
-
-    s32 windowLeftPx = GetWindowAttribute(windowId, WINDOW_TILEMAP_LEFT) * 8;
-    s32 windowTopPx = GetWindowAttribute(windowId, WINDOW_TILEMAP_TOP) * 8;
-
-    s32 rightAlignedTypeRightPx = windowLeftPx + WindowWidthPx(windowId) - 2;
-    s32 type2LeftPx = rightAlignedTypeRightPx - 32;
-    s32 type1LeftPx = type2LeftPx - 33;
-
-    u32 spriteId = CreateSprite(&gSpriteTemplate_MoveTypes, type1LeftPx + 16, windowTopPx + 25, 0);
-
-    StartSpriteAnim(&gSprites[spriteId], type1);
-    gSprites[spriteId].oam.paletteNum = gTypesInfo[type1].palette;
-    gSprites[spriteId].oam.priority = 0;
-    sData->typeIconSpriteIds[0] = spriteId;
-
-    if (type2 == type1)
+    if (!view->available)
         return;
 
-    spriteId = CreateSprite(&gSpriteTemplate_MoveTypes, type2LeftPx + 16, windowTopPx + 25, 0);
+    if (view->tera == PUBLIC_TYPE_UNKNOWN)
+        PrintTypeHint(windowId, 2, 17, COMPOUND_STRING("Tera ?"));
 
-    StartSpriteAnim(&gSprites[spriteId], type2);
-    gSprites[spriteId].oam.paletteNum = gTypesInfo[type2].palette;
-    gSprites[spriteId].oam.priority = 0;
-    sData->typeIconSpriteIds[1] = spriteId;
+    u32 left = WindowWidthPx(windowId) - 67;
+    if (view->core[0] == PUBLIC_TYPE_ABSENT && view->core[1] == PUBLIC_TYPE_ABSENT
+     && view->added == PUBLIC_TYPE_ABSENT)
+        PrintTypeHint(windowId, left, 17, COMPOUND_STRING("Typeless"));
+
+    for (u32 slot = 0; slot < 2; slot++)
+    {
+        u8 type = view->core[slot];
+        u32 x = left + 33 * slot;
+        if (type == PUBLIC_TYPE_UNKNOWN && (slot == 0 || view->core[0] != PUBLIC_TYPE_UNKNOWN))
+            PrintTypeHint(windowId, x + 13, 17, COMPOUND_STRING("?"));
+        if (!IsDisplayType(type))
+            continue;
+
+        u32 spriteId = CreateSprite(&gSpriteTemplate_MoveTypes,
+            GetWindowAttribute(windowId, WINDOW_TILEMAP_LEFT) * 8 + x + 16,
+            GetWindowAttribute(windowId, WINDOW_TILEMAP_TOP) * 8 + 25, 0);
+        if (spriteId == SPRITE_NONE)
+            continue;
+        StartSpriteAnim(&gSprites[spriteId], type);
+        gSprites[spriteId].oam.paletteNum = gTypesInfo[type].palette;
+        gSprites[spriteId].oam.priority = 0;
+        sData->typeIconSpriteIds[slot] = spriteId;
+    }
 }
 
 static void Detail_DrawBoxRow(void)
@@ -2144,8 +2530,8 @@ static void Detail_CycleBattler(s32 direction)
     Detail_RefreshIcon();
     Detail_RefreshHpBar();
     Detail_RefreshStatusIcon();
-    Detail_RefreshTypeIcons();
     Detail_RefreshHeader();
+    Detail_RefreshStats(); // Clear old values before the item/ability refresh redraws L.
     Detail_DrawBoxRow();
     Detail_RefreshItemAbilityWindow();
     Detail_RefreshStatPips();
@@ -2174,11 +2560,68 @@ static void Detail_NextBattler(void)
 static void Detail_InitEffectsList(void)
 {
     DestroySpriteById(&sData->effectsScrollbarSpriteId);
-    sData->activeEffectsCount = 0;
-    sData->effectsCursor = 0;
-    sData->effectsScroll = 0;
+    Detail_ResetEffects();
     Detail_BuildActiveEffectsForBattler();
     Detail_RefreshEffectsSection();
+}
+
+// A public dependency proves a grant. The type alone (including a
+// copied type) says nothing about its owner. Only the local controller
+// can still identify a virtual mode after the dependency is lost.
+static void TryAddModeAndType(enum BattlerId battler, enum BattleSide side)
+{
+    bool32 local = BattleInfo_IsLocalBattler(battler);
+    enum Species species = local ? gBattleMons[battler].species : sData->identities[battler].species;
+    struct PublicDefense view = sData->typing[battler].defense;
+    enum Ability mode = ABILITY_NONE;
+    bool32 owns = FALSE;
+
+    if (gBattleMons[battler].volatiles.transformed)
+    {
+        if (local)
+        {
+            enum CopiedMode snapshot = gBattleMons[battler].copiedMode;
+            TryAddActiveStatus(INFO_COPIED_ZEN, snapshot == COPIED_MODE_ZEN, side);
+            TryAddActiveStatus(INFO_COPIED_RAGE, snapshot == COPIED_MODE_RAGE, side);
+        }
+    }
+    else
+    {
+        if (local)
+        {
+            mode = GetVirtualModeAbility(battler);
+            u32 state = gBattleStruct->battlerState[battler].virtualMode;
+            owns = state == VIRTUAL_ZEN_OWNS_PSYCHIC || state == VIRTUAL_RAGE_OWNS_FIRE;
+        }
+        else if (view.available)
+        {
+            const struct PublicTypeRecord *record = &gBattleStruct->publicTypes[battler];
+            u32 dependency = record->flags & PUBLIC_TYPE_DEPENDENCY_MASK;
+            if (dependency == PUBLIC_TYPE_ZEN && record->added == TYPE_PSYCHIC)
+                mode = ABILITY_ZEN_MODE;
+            if (dependency == PUBLIC_TYPE_RAGE && record->added == TYPE_FIRE)
+                mode = ABILITY_RAGE_MODE;
+            owns = mode != ABILITY_NONE;
+        }
+
+        // Describe the presented native form, without attributing an ability.
+        if (mode == ABILITY_NONE && species == SPECIES_DARMANITAN_ZEN)
+            TryAddActiveStatus(INFO_NATIVE_ZEN, TRUE, side);
+        if (mode == ABILITY_NONE && species == SPECIES_DARMANITAN_GALAR_ZEN)
+            TryAddActiveStatus(INFO_NATIVE_RAGE, TRUE, side);
+    }
+
+    if (mode != ABILITY_NONE)
+    {
+        bool32 zen = mode == ABILITY_ZEN_MODE;
+        if (owns && view.added == (zen ? TYPE_PSYCHIC : TYPE_FIRE))
+        {
+            TryAddActiveStatus(zen ? INFO_ZEN : INFO_RAGE, TRUE, side);
+            return;
+        }
+        TryAddActiveStatus(zen ? INFO_ZEN_STATS : INFO_RAGE_STATS, TRUE, side);
+    }
+    TryAddActiveThirdType(battler, side);
 }
 
 static void Detail_BuildActiveEffectsForBattler(void)
@@ -2199,6 +2642,8 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveFieldStatus(INFO_MUD_SPORT, STATUS_FIELD_MUDSPORT, fieldStatus->mudSportTimer, 5, side);
     TryAddActiveFieldStatus(INFO_WATER_SPORT, STATUS_FIELD_WATERSPORT, fieldStatus->waterSportTimer, 5, side);
     TryAddActiveFieldStatus(INFO_FAIRY_LOCK, STATUS_FIELD_FAIRY_LOCK, fieldStatus->fairyLockTimer, 2, side);
+
+    TryAddActiveStatus(INFO_GAS, IsNeutralizingGasOnField(), side);
 
     #define SIDE_STATUS(s) (gSideStatuses[side] & s) != 0
     TryAddActiveScreen(INFO_LIGHT_SCREEN, SIDE_STATUS(SIDE_STATUS_LIGHTSCREEN), sideStatus->lightscreenTimer, sideStatus->lightscreenTimerTotal, side);
@@ -2245,6 +2690,20 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_CRITICAL_HIT_BOOST, vol->criticalHitBoost, side);
     TryAddActiveStatus(INFO_IDENTIFIED, vol->foresight, side);
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
+    TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
+    TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    // Max starts at three and loses exactly one turn per public end turn.
+    // ENG-018 moves this clock with the occupant and retires it on exit.
+    if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX)
+    {
+        enum Species species = sData->identities[battler].species;
+        enum BattleInfoLabels label = gSpeciesInfo[species].isGigantamax ? INFO_GIGANTAMAX : INFO_DYNAMAX;
+        u32 turns = gBattleStruct->dynamax.dynamaxTurns[battler];
+        if (turns && turns <= DYNAMAX_TURNS_COUNT)
+            TryAddActiveStatusTimer(label, turns, DYNAMAX_TURNS_COUNT, side);
+        else
+            TryAddActiveStatus(label, TRUE, side);
+    }
     TryAddActiveStatus(INFO_NO_ABILITY, vol->gastroAcid, side);
     TryAddActiveStatus(INFO_IMPRISON, vol->imprison, side);
     TryAddActiveStatus(INFO_LEECH_SEED, vol->leechSeed, side);
@@ -2262,13 +2721,15 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatusTimer(INFO_FUTURE_ATTACK, gBattleStruct->futureSight[battler].counter, 3, side);
     TryAddActiveStatusTimer(INFO_THROAT_CHOP, vol->throatChopTimer, B_THROAT_CHOP_TIMER, side);
     TryAddActiveStatusTimer(INFO_LASER_FOCUS, vol->laserFocusTimer, B_LASER_FOCUS_TIMER, side);
-    TryAddActiveStatusTimer(INFO_SLOW_START, vol->slowStartTimer, B_SLOW_START_TIMER, side);
+    // No public record tracks Slow Start loss and reactivation.
+    if (BattleInfo_IsLocalBattler(battler) && vol->slowStartTimer && InspectBattlerEffects(battler).ability == ABILITY_SLOW_START)
+        TryAddActiveStatusTimer(INFO_SLOW_START, vol->slowStartTimer, B_SLOW_START_TIMER, side);
     TryAddActiveStatusTimer(INFO_SYRUPY, vol->syrupBombTimer, B_SYRUP_BOMB_TIMER, side);
     TryAddActiveStatusTimer(INFO_WISH, gBattleStruct->wish[battler].counter, 2, side);
     TryAddActiveStatusTimer(INFO_PERISHING, vol->perishSongTimer, 3, side);
     TryAddActiveStatusTimer(INFO_STOCKPILING, vol->stockpileCounter, 3, side);
 
-    TryAddActiveThirdType(battler, side);
+    TryAddModeAndType(battler, side);
 
     if (B_DISABLE_TURNS >= GEN_5)
         TryAddActiveStatusTimer(INFO_MOVE_DISABLED, vol->disableTimer, B_DISABLE_TIMER, side);
@@ -2424,11 +2885,14 @@ static void TryAddActiveStatusTimer(enum BattleInfoLabels label, u32 remaining, 
 
 static void TryAddActiveStatusInternal(enum BattleInfoLabels label, u32 timerOrFlag, u32 baseTotal, enum BattleSide side, bool32 isTimer)
 {
-    if (label == INFO_NONE)
+    if (label == INFO_NONE || (u32)label >= INFO_COUNT || timerOrFlag == 0)
         return;
 
-    if (timerOrFlag == 0)
+    if (sData->activeEffectsCount >= ARRAY_COUNT(sData->activeEffects))
+    {
+        sData->effectsOverflow = TRUE;
         return;
+    }
 
     if (baseTotal == 0)
         baseTotal = timerOrFlag;
@@ -2540,15 +3004,14 @@ static void TryAddActiveDamageNonTypes(enum BattleSide side)
     }
 }
 
-enum BattleInfoLabels GetBattleInfoAddedType(enum BattlerId battler)
+static enum BattleInfoLabels AddedTypeLabel(struct PublicDefense view)
 {
-    enum Type types[3];
-    GetBattlerTypes(battler, FALSE, types);
-    if (types[2] == types[0] || types[2] == types[1])
+    if (!view.available)
         return INFO_NONE;
-
-    switch (types[2])
+    switch (view.added)
     {
+    case PUBLIC_TYPE_UNKNOWN:
+        return INFO_ADDED_UNKNOWN;
     case TYPE_GHOST:
         return INFO_TRICK_OR_TREAT;
     case TYPE_GRASS:
@@ -2558,13 +3021,18 @@ enum BattleInfoLabels GetBattleInfoAddedType(enum BattlerId battler)
     case TYPE_FIRE:
         return INFO_ADDED_FIRE;
     default:
-        return INFO_NONE;
+        return IsDisplayType(view.added) ? INFO_ADDED_OTHER : INFO_NONE;
     }
+}
+
+enum BattleInfoLabels GetBattleInfoAddedType(enum BattlerId battler)
+{
+    return AddedTypeLabel(CaptureBattleInfoTyping(battler).defense);
 }
 
 static void TryAddActiveThirdType(enum BattlerId battler, enum BattleSide side)
 {
-    enum BattleInfoLabels label = GetBattleInfoAddedType(battler);
+    enum BattleInfoLabels label = AddedTypeLabel(sData->typing[battler].defense);
     if (label != INFO_NONE)
         TryAddActiveStatus(label, TRUE, side);
 }
@@ -2726,7 +3194,17 @@ static void Detail_DisplayRow(u32 windowId, u32 row, u32 index, u32 fractionYOff
         text.font = FONT_SHORT_NARROWER;
         text.left = 10;
         text.top = top;
+        u8 added[6 + TYPE_NAME_LENGTH + 1];
         text.string = effectData->name;
+        if (entry->label == INFO_ADDED_OTHER)
+        {
+            u8 type = sData->typing[GetSelectedBattler()].defense.added;
+            if (IsDisplayType(type))
+            {
+                StringCopy(StringCopy(added, COMPOUND_STRING("Added ")), gTypesInfo[type].name);
+                text.string = added;
+            }
+        }
         PrintTextOnWindow(&text);
     }
 }
@@ -2746,7 +3224,7 @@ static void Detail_RefreshEffectsWindow(void)
             6, 2, 0, 0,
             sTextColor_BattleInfo_Default,
             TEXT_SKIP_DRAW,
-            COMPOUND_STRING("Active States and Effects")
+            sData->effectsOverflow ? COMPOUND_STRING("Effects (list full)") : COMPOUND_STRING("Active States and Effects")
         );
 
     if (sData->activeEffectsCount != 0)
@@ -2904,8 +3382,10 @@ static void Detail_RefreshDescriptionWindow(void)
     u32 descFont = FONT_SMALL_NARROWER;
 
     u8 descriptionBuffer[512] = {0};
-    enum BattleInfoLabels label = sData->activeEffects[sData->effectsCursor].label;
-    const u8 *desc = sBattleInfoEffects[label].description;
+    enum BattleInfoLabels label = INFO_NONE;
+    if (sData->effectsCursor < sData->activeEffectsCount)
+        label = sData->activeEffects[sData->effectsCursor].label;
+    const u8 *desc = label != INFO_NONE && (u32)label < INFO_COUNT ? sBattleInfoEffects[label].description : NULL;
 
     Detail_ResetWithTransparentTextColor(windowId);
 
@@ -2998,36 +3478,266 @@ static void Overview_InitCardValues(void)
     }
 }
 
+void FormatBattleInfoSpeed(u8 dst[static BATTLE_INFO_SPEED_TEXT_SIZE], u32 speed)
+{
+    // Nine digits fit the region and keep the converter's signed products safe.
+    if (speed > 999999999u)
+        StringCopy(dst, COMPOUND_STRING("OVER"));
+    else
+        ConvertUIntToDecimalStringN(dst, speed, STR_CONV_MODE_LEFT_ALIGN, 9);
+}
+
+static void Overview_PrintCentered(u32 window, u32 font, s32 left, s32 width, u32 y, const u8 *text)
+{
+    s32 pixels = GetStringWidth(font, text, 0);
+    if (pixels <= 0 || pixels > width || left < 0 || left + width > DISPLAY_WIDTH)
+        return;
+
+    AddTextPrinterParameterized4(window, font, left + (width - pixels) / 2, y,
+                                 0, 0, sTextColor_BattleInfo_Default, TEXT_SKIP_DRAW, text);
+}
+
+void DrawBattleInfoSpeed(enum BattlerId battler, s32 cardX)
+{
+    u32 speed;
+    if (!BattleInfo_IsLocalBattler(battler) || !InspectBattlerSpeed(battler, &speed))
+        return;
+
+    DrawBattleInfoSpeedValue(cardX, speed);
+}
+
+void DrawBattleInfoSpeedValue(s32 cardX, u32 speed)
+{
+    // Singles and the left card leave eight pixels for the cursor on the left.
+    const s32 width = 38;
+    s32 left = cardX + B_INFO_CARD_W / 2 > DISPLAY_WIDTH / 2
+             ? cardX + B_INFO_CARD_W + 6 : cardX - 8 - width;
+    u8 value[BATTLE_INFO_SPEED_TEXT_SIZE];
+    FormatBattleInfoSpeed(value, speed);
+    Overview_PrintCentered(WIN_ROW_PLAYER, FONT_SMALL_NARROW, left, width, 18, COMPOUND_STRING("Speed"));
+    Overview_PrintCentered(WIN_ROW_PLAYER, FONT_SMALL_NARROWER, left, width, 30, value);
+}
+
+static u32 EstimateSpeedEndpoint(const struct BattleInfoEstimateInput *input, u32 base, bool32 maximum)
+{
+    u32 investment = maximum ? MAX_PER_STAT_IVS + MAX_PER_STAT_EVS / 4 : 0;
+    u32 speed = (2 * base + investment) * input->appearance.level / 100 + 5;
+    speed = speed * (maximum ? 110 : 90) / 100;
+    speed = speed * gStatStageRatios[input->stage][0] / gStatStageRatios[input->stage][1];
+    if (input->tailwind)
+        speed *= 2;
+    if (input->paralyzed)
+        speed /= GetConfig(B_PARALYSIS_SPEED) >= GEN_7 ? 2 : 4;
+    if (input->swamp)
+        speed /= 4;
+    return speed;
+}
+
+bool32 FormatBattleInfoEstimate(const struct BattleInfoEstimateInput *input, u8 range[static BATTLE_INFO_RANGE_SIZE])
+{
+    enum Species species = input->appearance.species;
+    range[0] = EOS;
+    if (species == SPECIES_NONE || (u32)species >= NUM_SPECIES || input->stage > MAX_STAT_STAGE
+        || input->appearance.level == 0 || input->appearance.level > MAX_LEVEL)
+        return FALSE;
+
+    u32 base = gSpeciesInfo[species].baseSpeed;
+    if (base == 0)
+        return FALSE;
+
+    u32 low = EstimateSpeedEndpoint(input, base, FALSE);
+    u32 high = EstimateSpeedEndpoint(input, base, TRUE);
+    if (high > 9999)
+        StringCopy(range, COMPOUND_STRING("OVER"));
+    else
+    {
+        u8 *end = ConvertUIntToDecimalStringN(range, low, STR_CONV_MODE_LEFT_ALIGN, 4);
+        *end++ = CHAR_HYPHEN;
+        ConvertUIntToDecimalStringN(end, high, STR_CONV_MODE_LEFT_ALIGN, 4);
+    }
+    return TRUE;
+}
+
+static bool32 CanEstimateOpponentSpeed(enum BattlerId battler)
+{
+    return !HasAnyBattleFlags(~(BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLE | BATTLE_TYPE_IS_MASTER))
+        && !gBattleScripting.monCaught
+        && (u32)battler < MAX_BATTLERS_COUNT && battler < gBattlersCount
+        && GetBattlerPosition(battler) < MAX_POSITION_COUNT && !IsOnPlayerSide(battler)
+        && IsBattlerAlive(battler);
+}
+
+bool32 GetBattleInfoEstimateAppearance(enum BattlerId battler, const struct BattleInfoIdentity *identities,
+                                     struct BattleInfoAppearance *out)
+{
+    *out = (struct BattleInfoAppearance){0};
+    if (!CanEstimateOpponentSpeed(battler))
+        return FALSE;
+
+    // Use the card occupant's published form and displayed level, even for
+    // copies and disguises. The rest of the snapshot stays in the menu.
+    out->species = identities[battler].species;
+    out->level = identities[battler].level;
+    return out->species != SPECIES_NONE && out->level != 0;
+}
+
+void DrawBattleInfoEstimate(enum BattlerId battler, s32 cardX, const struct BattleInfoAppearance *appearance)
+{
+    if (appearance == NULL || !CanEstimateOpponentSpeed(battler) || cardX < 0 || cardX > DISPLAY_WIDTH - B_INFO_CARD_W)
+        return;
+
+    const struct BattleInfoEstimateInput input = {
+        .appearance = *appearance,
+        .stage = gBattleMons[battler].statStages[STAT_SPEED],
+        .tailwind = (gSideStatuses[B_SIDE_OPPONENT] & SIDE_STATUS_TAILWIND) != 0,
+        .paralyzed = (gBattleMons[battler].status1 & STATUS1_PARALYSIS) != 0,
+        .swamp = (gSideStatuses[B_SIDE_OPPONENT] & SIDE_STATUS_SWAMP) != 0,
+    };
+    u8 range[BATTLE_INFO_RANGE_SIZE];
+    u8 level[BATTLE_INFO_LEVEL_TEXT_SIZE];
+    if (!FormatBattleInfoEstimate(&input, range))
+        return;
+    FormatBattleInfoLevel(level, appearance->level);
+    const s32 width = 38;
+    s32 left = cardX + B_INFO_CARD_W / 2 > DISPLAY_WIDTH / 2
+             ? cardX + B_INFO_CARD_W + 6 : cardX - 8 - width;
+    Overview_PrintCentered(WIN_ROW_ENEMY, FONT_SMALL_NARROW, left, width, 27 - B_INFO_ROW_Y_ENEMY, COMPOUND_STRING("Est Spe"));
+    Overview_PrintCentered(WIN_ROW_ENEMY, FONT_SMALL_NARROWER, left, width, 39 - B_INFO_ROW_Y_ENEMY, range);
+    Overview_PrintCentered(WIN_ROW_ENEMY, FONT_SMALL_NARROWER, left, width, 51 - B_INFO_ROW_Y_ENEMY, level);
+}
+
+void DrawBattleInfoTrickRoom(void)
+{
+    if (gFieldStatuses & STATUS_FIELD_TRICK_ROOM)
+        Overview_PrintCentered(WIN_LABEL_TOP, FONT_SMALL_NARROW, 182, 54, 6,
+                               COMPOUND_STRING("TRICK ROOM"));
+}
+
+// Ownership follows controllers, even for fainted or empty positions.
+// Only local in-game partners have verified split ownership here.
+static u32 Overview_LocalTrainerSlots(void)
+{
+    const u32 allowed = BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLE | BATTLE_TYPE_IS_MASTER
+                      | BATTLE_TYPE_TWO_OPPONENTS | BATTLE_TYPE_INGAME_PARTNER | BATTLE_TYPE_MULTI;
+    bool32 partner = HasAnyBattleFlags(BATTLE_TYPE_INGAME_PARTNER);
+    if (gBattleStruct == NULL || HasAnyBattleFlags(~allowed)
+     || partner != HasAnyBattleFlags(BATTLE_TYPE_MULTI)
+     || (!HasAnyBattleFlags(BATTLE_TYPE_DOUBLE) && (partner || HasAnyBattleFlags(BATTLE_TYPE_TWO_OPPONENTS)))
+     || gBattlersCount != (IsDoubleBattle() ? 4 : 2))
+        return 0;
+
+    enum BattlerId local = GetBattlerAtPosition(B_POSITION_PLAYER_LEFT);
+    if (local >= gBattlersCount || gBattlerBattleController[local] != BATTLE_CONTROLLER_PLAYER
+     || GetBattlerTrainer(local) != B_TRAINER_PLAYER)
+        return 0;
+    if (!IsDoubleBattle())
+        return 1u << local;
+
+    enum BattlerId ally = GetBattlerAtPosition(B_POSITION_PLAYER_RIGHT);
+    if (ally >= gBattlersCount)
+        return 0;
+    if (partner)
+    {
+        if (gBattlerBattleController[ally] != BATTLE_CONTROLLER_PLAYER_PARTNER || GetBattlerTrainer(ally) != B_TRAINER_PARTNER)
+            return 0;
+        return 1u << local;
+    }
+    if (gBattlerBattleController[ally] != BATTLE_CONTROLLER_PLAYER || GetBattlerTrainer(ally) != B_TRAINER_PLAYER)
+        return 0;
+    return (1u << local) | (1u << ally);
+}
+
+static void Overview_DrawResource(u32 slots, enum Gimmick gimmick, const u8 *label, u32 x, u32 y, u32 markX, u32 font)
+{
+    // HasTrainerUsedGimmick also counts allied reservations. Only committed
+    // bits count here, including the Max bit mirrored onto the local trainer.
+    bool32 spent = FALSE;
+    for (enum BattlerId i = 0; i < gBattlersCount; i++)
+        if ((slots & (1u << i)) && gBattleStruct->gimmick.activated[i][gimmick])
+            spent = TRUE;
+
+    // Both narrow Latin fonts have four blank rows above their visible ink.
+    AddTextPrinterParameterized4(WIN_LABEL_BOTTOM, font, x, y - 4, 0, 0,
+                                 sTextColor_BattleInfo_Default, TEXT_SKIP_DRAW, label);
+    if (spent || HasPlayerUnlockedGimmick(gimmick))
+        DrawAvailabilityMark(WIN_LABEL_BOTTOM, markX, y, !spent);
+    else
+        FillWindowPixelRect(WIN_LABEL_BOTTOM, B_INFO_TEXT_COLOR_LIGHT_GRAY, markX + 1, y + 3, 6, 2);
+}
+
+void DrawBattleInfoResources(void)
+{
+    u32 slots = Overview_LocalTrainerSlots();
+    if (!slots)
+        return;
+
+    if (HasAnyBattleFlags(BATTLE_TYPE_INGAME_PARTNER))
+    {
+        // Keep column 47 transparent before the local trainer box at x48.
+        Overview_DrawResource(slots, GIMMICK_MEGA, COMPOUND_STRING("Mega"), 0, 4, 17, FONT_SMALL_NARROWER);
+        Overview_DrawResource(slots, GIMMICK_Z_MOVE, COMPOUND_STRING("Z"), 34, 4, 39, FONT_SMALL_NARROWER);
+        Overview_DrawResource(slots, GIMMICK_DYNAMAX, COMPOUND_STRING("Max"), 0, 14, 13, FONT_SMALL_NARROWER);
+        Overview_DrawResource(slots, GIMMICK_TERA, COMPOUND_STRING("Tera"), 22, 14, 39, FONT_SMALL_NARROWER);
+        return;
+    }
+
+    u32 offset = IsDoubleBattle() ? 8 : 0;
+    Overview_DrawResource(slots, GIMMICK_MEGA, COMPOUND_STRING("Mega"), 29 - offset, 8, 51 - offset, FONT_SMALL_NARROW);
+    Overview_DrawResource(slots, GIMMICK_Z_MOVE, COMPOUND_STRING("Z"), 65 - offset, 8, 72 - offset, FONT_SMALL_NARROW);
+    Overview_DrawResource(slots, GIMMICK_DYNAMAX, COMPOUND_STRING("Max"), 160 - offset, 8, 177 - offset, FONT_SMALL_NARROW);
+    Overview_DrawResource(slots, GIMMICK_TERA, COMPOUND_STRING("Tera"), 191 - offset, 8, 212 - offset, FONT_SMALL_NARROW);
+}
+
 static void Overview_DrawCards(void)
 {
+    FillWindowPixelBuffer(WIN_ROW_ENEMY, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
+    FillWindowPixelBuffer(WIN_ROW_PLAYER, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
+
     for (u32 i = 0; i < GetCardCount(); i++)
     {
         if (!CanViewCard(GetBattlerFromSlot(i)))
             continue;
 
-        Overview_DrawCard(&sData->cards[i]);
+        struct BattleInfoCard *card = &sData->cards[i];
+        Overview_DrawCard(card);
+        if (card->y == B_INFO_ROW_Y_PLAYER)
+            DrawBattleInfoSpeed(card->battler, card->x);
+        else
+        {
+            struct BattleInfoAppearance appearance;
+            if (GetBattleInfoEstimateAppearance(card->battler, sData->identities, &appearance))
+                DrawBattleInfoEstimate(card->battler, card->x, &appearance);
+        }
+    }
+
+    for (u32 window = WIN_ROW_ENEMY; window <= WIN_ROW_PLAYER; window++)
+    {
+        PutWindowTilemap(window);
+        CopyWindowToVram(window, COPYWIN_FULL);
     }
 }
 
 static void Overview_DrawCard(struct BattleInfoCard *card)
 {
-    s32 contentYOffset = (card->y == B_INFO_ROW_Y_ENEMY) ? -2 : -2;
-    struct Pokemon *mon = GetBattlerMon(card->battler);
-    enum Species species = GetMonData(mon, MON_DATA_SPECIES);
+    const s32 contentYOffset = -2;
+    const struct BattleInfoIdentity *identity = &sData->identities[card->battler];
 
-    Overview_PrintMonAndGender(card, mon, species, contentYOffset);
-    CreateGimmickIndicator(card, card->y + 28 + contentYOffset);
-    CreateMonAndStatusIcon(card, species, GetMonData(mon, MON_DATA_PERSONALITY), contentYOffset);
+    DrawBattleInfoCardLabel(card->x, card->y, contentYOffset, identity);
+    if (sData->typing[card->battler].defense.tera == PUBLIC_TYPE_UNKNOWN)
+        PrintTypeHint(card->y == B_INFO_ROW_Y_ENEMY ? WIN_ROW_ENEMY : WIN_ROW_PLAYER, card->x + 5, 17, COMPOUND_STRING("?"));
+    else
+        CreateGimmickIndicator(card, card->y + 28 + contentYOffset);
+    CreateMonAndStatusIcon(card, identity->iconSpecies, identity->iconVariant, contentYOffset);
     CreateHpBar(card, contentYOffset);
 }
 
-static void Overview_PrintMonAndGender(struct BattleInfoCard *card, struct Pokemon *mon, enum Species species, u32 contentYOffset)
+void DrawBattleInfoCardLabel(u32 cardX, u32 cardY, s32 contentYOffset, const struct BattleInfoIdentity *identity)
 {
-    u32 windowId = (card->y == B_INFO_ROW_Y_ENEMY) ? WIN_ROW_ENEMY : WIN_ROW_PLAYER;
-    u32 gender = GetMonGender(mon);
+    u32 windowId = (cardY == B_INFO_ROW_Y_ENEMY) ? WIN_ROW_ENEMY : WIN_ROW_PLAYER;
+    u32 gender = identity->gender;
     bool32 hasGender = gender == MON_MALE || gender == MON_FEMALE;
-    u32 localX = card->x;
-    u32 localY = card->y;
+    u32 localX = cardX;
+    u32 localY = cardY;
 
     u32 row = (windowId == WIN_ROW_ENEMY) ? B_INFO_ROW_Y_ENEMY : B_INFO_ROW_Y_PLAYER;
     localY -= (row / 8) * 8;
@@ -3035,8 +3745,7 @@ static void Overview_PrintMonAndGender(struct BattleInfoCard *card, struct Pokem
     u32 maxNameWidth = B_INFO_CARD_W - 6;
     maxNameWidth -= hasGender ? B_INFO_GENDER_W + 4 : 0;
 
-    u8 name[POKEMON_NAME_LENGTH + 1];
-    GetMonData(mon, MON_DATA_NICKNAME, name);
+    const u8 *name = identity->nickname;
 
     FillWindowPixelRect(windowId, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT), localX, localY, B_INFO_CARD_W, B_INFO_CARD_H);
 
@@ -3065,9 +3774,6 @@ static void Overview_PrintMonAndGender(struct BattleInfoCard *card, struct Pokem
         text.string = genderSymbol;
         PrintTextOnWindow(&text);
     }
-
-    PutWindowTilemap(windowId);
-    CopyWindowToVram(windowId, COPYWIN_FULL);
 }
 
 static void CreateGimmickIndicator(struct BattleInfoCard *card, u32 iconCenterY)
@@ -3340,7 +4046,7 @@ static const u8 *GetTrainerNameForBattler(enum BattlerId battler)
         if (GetBattlerPosition(battler) == B_POSITION_PLAYER_RIGHT && (HasAnyBattleFlags(BATTLE_TYPE_INGAME_PARTNER)))
         {
             static u8 trainerName[TRAINER_NAME_LENGTH + 1];
-            GetFrontierTrainerName(trainerName, gPartnerTrainerId);
+            GetInGamePartnerName(trainerName, gPartnerTrainerId);
             return trainerName;
         }
 
@@ -3353,6 +4059,13 @@ static const u8 *GetTrainerNameForBattler(enum BattlerId battler)
 
     return GetTrainerNameFromId(trainerId);
 }
+
+#if TESTING
+const u8 *SampleBattleInfoTrainerName(enum BattlerId battler)
+{
+    return GetTrainerNameForBattler(battler);
+}
+#endif
 
 static void Overview_DrawMultiTrainerNameBoxes(enum BattleSide side)
 {
@@ -3367,18 +4080,18 @@ static void Overview_DrawMultiTrainerNameBoxes(enum BattleSide side)
     }
 }
 
-static void Overview_ComputeHeaderBoxAtCard(const struct BattleInfoCard *card, const u8 *label, u32 *outHeaderX, u32 *outWidth)
+static void Overview_ComputeHeaderBoxAtCard(u32 cardX, const u8 *label, u32 *outHeaderX, u32 *outWidth)
 {
     u32 labelWidth = GetStringWidth(FONT_SMALL, label, 0);
     u32 textLenTiles = MakeEven(max(PixelsToTiles(labelWidth), 1));
 
-    s32 minTile = card->x / 8;
+    s32 minTile = cardX / 8;
     s32 maxTile = minTile + B_INFO_CARD_TILE_W - 1;
     u32 boxWidth = min(B_INFO_TILEMAP_WIDTH, textLenTiles + 2);
     if (boxWidth > (u32)(maxTile - minTile + 1))
         boxWidth = maxTile - minTile + 1;
 
-    s32 boxCenterPx = card->x + B_INFO_CARD_W / 2;
+    s32 boxCenterPx = cardX + B_INFO_CARD_W / 2;
     s32 boxLeftPx = boxCenterPx - ((s32)boxWidth * 8) / 2;
     s32 headerX = boxLeftPx / 8;
     headerX = max(headerX, minTile);
@@ -3395,7 +4108,7 @@ static void Overview_DrawHeaderBoxAtCard(const struct BattleInfoCard *card, u32 
     u32 headerX = 0;
     u32 boxWidth = 0;
     enum BattleSide side = GetBattlerSide(card->battler);
-    Overview_ComputeHeaderBoxAtCard(card, label, &headerX, &boxWidth);
+    Overview_ComputeHeaderBoxAtCard(card->x, label, &headerX, &boxWidth);
     Overview_DrawHeaderBoxWidth(headerX, top, boxWidth, side);
 }
 
@@ -3451,65 +4164,51 @@ static void Overview_DrawNameBoxes(void)
 
 static void Overview_DrawLabels(void)
 {
-    if (!ShouldShowTrainerNames())
-        return;
-
-    if (GetOpponentTrainerCount() != 0) // not trainer battle
+    for (u32 window = WIN_LABEL_TOP; window <= WIN_LABEL_BOTTOM; window++)
     {
-        if (GetOpponentTrainerCount() >= 2)
-            Overview_DrawMultiTrainerLabels(B_SIDE_OPPONENT);
-        else
-            Overview_DrawTrainerLabels(B_SIDE_OPPONENT);
-    }
+        enum BattleSide side = window == WIN_LABEL_TOP ? B_SIDE_OPPONENT : B_SIDE_PLAYER;
+        const u8 *left = NULL;
+        const u8 *right = NULL;
+        if (ShouldShowTrainerNames() && (side == B_SIDE_PLAYER || GetOpponentTrainerCount() != 0))
+        {
+            if (IsDoubleBattle() && (side == B_SIDE_PLAYER ? HasPartnerTrainer(B_BATTLER_0) : GetOpponentTrainerCount() >= 2))
+            {
+                u32 slot = side == B_SIDE_PLAYER ? GetCardCount() / 2 : 0;
+                left = GetTrainerNameForBattler(sData->cards[slot].battler);
+                right = GetTrainerNameForBattler(sData->cards[slot + 1].battler);
+            }
+            else
+                left = GetSideTrainerName(side);
+        }
 
-    if (HasPartnerTrainer(B_BATTLER_0))
-        Overview_DrawMultiTrainerLabels(B_SIDE_PLAYER);
+        DrawBattleInfoLabelStrip(window, left, right);
+        Overview_FlushLabelWindow(window);
+    }
+}
+
+void DrawBattleInfoLabelStrip(u32 window, const u8 *left, const u8 *right)
+{
+    FillWindowPixelBuffer(window, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
+    if (left != NULL)
+    {
+        u8 xs[MAX_BATTLERS_COUNT];
+        Overview_ComputeRowLayout(xs);
+        for (u32 i = 0; i < (right ? 2 : 1); i++)
+        {
+            const u8 *label = i ? right : left;
+            u32 width = GetStringWidth(FONT_SMALL, label, 0);
+            u32 x, tiles;
+            if (right)
+                Overview_ComputeHeaderBoxAtCard(xs[i], label, &x, &tiles);
+            else
+                Overview_ComputeTrainerNameBoxLayout(width, xs[0] + GetCardCount() * B_INFO_CARD_W / 4, NULL, &x, &tiles);
+            Overview_DrawTrainerLabelText(window, label, x * 8 + (tiles * 8 - width) / 2);
+        }
+    }
+    if (window == WIN_LABEL_TOP)
+        DrawBattleInfoTrickRoom();
     else
-        Overview_DrawTrainerLabels(B_SIDE_PLAYER);
-}
-
-static u32 GetWindowForNameFromSide(enum BattleSide side)
-{
-    return (side == B_SIDE_PLAYER) ? WIN_LABEL_BOTTOM : WIN_LABEL_TOP;
-}
-
-static void Overview_DrawTrainerLabels(enum BattleSide side)
-{
-    u32 windowId = GetWindowForNameFromSide(side);
-
-    u32 labelWidth = GetStringWidth(FONT_SMALL, GetSideTrainerName(side), 0);
-    u32 headerX = 0;
-    u32 headerWidth = 0;
-    Overview_ComputeTrainerNameBoxLayout(labelWidth, GetSideCenterRow(side), NULL, &headerX, &headerWidth);
-
-    s32 labelX = headerX * 8 + ((headerWidth * 8) - labelWidth) / 2;
-
-    FillWindowPixelBuffer(windowId, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
-    Overview_DrawTrainerLabelText(windowId, GetSideTrainerName(side), labelX);
-    Overview_FlushLabelWindow(windowId);
-}
-
-static void Overview_DrawMultiTrainerLabels(enum BattleSide side)
-{
-    u32 windowId = GetWindowForNameFromSide(side);
-
-    FillWindowPixelBuffer(windowId, PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT));
-
-    for (u32 i = 0; i < GetCardCount(); i++)
-    {
-        struct BattleInfoCard *card = &sData->cards[i];
-        if (GetBattlerSide(card->battler) != side)
-            continue;
-        const u8 *label = GetTrainerNameForBattler(card->battler);
-        u32 labelWidth = GetStringWidth(FONT_SMALL, label, 0);
-        u32 headerX = 0;
-        u32 boxWidth = 0;
-        Overview_ComputeHeaderBoxAtCard(card, label, &headerX, &boxWidth);
-        s32 labelX = headerX * 8 + ((boxWidth * 8) - labelWidth) / 2;
-        Overview_DrawTrainerLabelText(windowId, label, labelX);
-    }
-
-    Overview_FlushLabelWindow(windowId);
+        DrawBattleInfoResources();
 }
 
 static void Overview_DrawTrainerLabelText(u32 windowId, const u8 *label, s32 labelX)
@@ -3573,8 +4272,10 @@ static void DestroyOverviewCardSprites(struct BattleInfoCard *card)
 
     if (card->gimmickSpriteId != SPRITE_NONE)
     {
-        DestroySpriteAndFreeResources(&gSprites[card->gimmickSpriteId]);
-        card->gimmickSpriteId = SPRITE_NONE;
+        // The card owns its tiles. The indicator palette is shared with
+        // the detail page, and the creation template was stack-local.
+        DestroySpriteById(&card->gimmickSpriteId);
+        FreeSpriteTilesByTag(B_INFO_OVERVIEW_GIMMICK_TILE_TAG_BASE + card->battler);
     }
 
     if (card->hpBarSpriteId != SPRITE_NONE)
@@ -3986,3 +4687,156 @@ static u32 PixelsToTiles(u32 width)
 {
     return (width + TILE_WIDTH - 1) / TILE_WIDTH;
 }
+
+#if TESTING
+// Exercise the menu's sprite, indicator and effect selectors with a temporary
+// header window. No callbacks, battle teardown or user input are simulated.
+struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
+{
+    struct BattleInfoTypeSample result = {0};
+    if (sData != NULL || battler >= gBattlersCount || !IsBattlerAlive(battler))
+        return result;
+    struct Window saved = gWindows[WIN_ROW_ENEMY];
+    sData = AllocZeroed(sizeof(*sData));
+    BattleInfoResetSpriteIds();
+    sData->windowIds[WIN_DETAIL_HEADER] = WIN_ROW_ENEMY;
+    gWindows[WIN_ROW_ENEMY] = (struct Window){
+        .window = sBattleInfoDetailWindowTemplates[WIN_DETAIL_HEADER],
+        .tileData = AllocZeroed(B_INFO_DETAIL_HEADER_WIN_W * B_INFO_DETAIL_HEADER_WIN_H * 32),
+    };
+    Overview_InitCardValues();
+    for (u32 b = 0; b < gBattlersCount; b++)
+        sData->typing[b] = CaptureBattleInfoTyping(b);
+    for (u32 slot = 0; slot < GetCardCount(); slot++)
+        if (sData->cards[slot].battler == battler)
+            sData->selectedCard = slot;
+    // Prime the same window and sprite slots from a neighbour, then cycle back.
+    Detail_PreviousBattler();
+    Detail_ResetWithTransparentTextColor(WIN_ROW_ENEMY);
+    Detail_RefreshTypeIcons();
+    Detail_NextBattler();
+    Detail_ResetWithTransparentTextColor(WIN_ROW_ENEMY);
+    Detail_RefreshTypeIcons();
+    for (u32 slot = 0; slot < 2; slot++)
+    {
+        u8 id = sData->typeIconSpriteIds[slot];
+        if (id != SPRITE_NONE)
+            result.icons[slot] = gSprites[id].animNum;
+    }
+    TryAddActiveThirdType(battler, GetBattlerSide(battler));
+    if (sData->activeEffectsCount)
+        result.added = sData->activeEffects[0].label;
+    u32 tag;
+    const u8 *gfx = GetGimmickIndicatorData(battler, &tag);
+    if (gfx != NULL && tag == TAG_TERA_INDICATOR_PAL)
+    {
+        struct BattleInfoCard *card = &sData->cards[sData->selectedCard];
+        CreateGimmickIndicator(card, 32);
+        u8 id = card->gimmickSpriteId;
+        u8 palette = IndexOfSpritePaletteTag(tag);
+        bool32 loaded = id != SPRITE_NONE && gSprites[id].oam.paletteNum == palette;
+        DestroyOverviewCardSprites(card);
+        if (loaded && IndexOfSpritePaletteTag(tag) == palette)
+            for (u32 type = TYPE_NORMAL; type <= TYPE_STELLAR; type++)
+                if (type != TYPE_MYSTERY && gfx == (const u8 *)GetTeraIndicatorSpriteSrc(type))
+                    result.indicator = type;
+    }
+    for (u32 tile = 0; tile < B_INFO_DETAIL_HEADER_WIN_W * 5; tile++)
+        for (u32 byte = 0; byte < 32; byte++)
+            if (gWindows[WIN_ROW_ENEMY].tileData[tile * 32 + byte] != PIXEL_FILL(B_INFO_TEXT_COLOR_TRANSPARENT))
+                result.text |= 1 << ((tile % B_INFO_DETAIL_HEADER_WIN_W) / 5);
+    Detail_DestroyTypeIcons();
+    Free(gWindows[WIN_ROW_ENEMY].tileData);
+    gWindows[WIN_ROW_ENEMY] = saved;
+    Free(sData);
+    sData = NULL;
+    return result;
+}
+#endif
+
+#if TESTING
+// Sample the actual composed row. Zero means absent, one means untimed,
+// otherwise return remaining * 10 + total. Reject duplicates and missing text.
+u32 SampleBattleInfoEffect(enum BattlerId battler, enum BattleInfoLabels label);
+u32 SampleBattleInfoEffect(enum BattlerId battler, enum BattleInfoLabels label)
+{
+    if (sData || !IsBattlerAlive(battler))
+        return 255;
+    sData = AllocZeroed(sizeof(*sData));
+    sData->cards[0].battler = battler;
+    sData->typing[battler] = CaptureBattleInfoTyping(battler);
+    sData->identities[battler].species = gBattleStruct->publicSpecies[battler];
+    Detail_BuildActiveEffectsForBattler();
+    u32 sample = 0;
+    for (u32 n = 0; n < sData->activeEffectsCount; n++)
+    {
+        const struct BattleInfo *entry = &sData->activeEffects[n];
+        if (entry->label != label)
+            continue;
+        const struct BattleInfoEffectData *data = &sBattleInfoEffects[label];
+        if (sample || !data->name || !data->description
+         || (label == INFO_NO_ABILITY && StringCompare(data->name, COMPOUND_STRING("Ability Suppressed")) != 0))
+        {
+            sample = 255;
+            break;
+        }
+        struct Durations duration;
+        sample = Detail_SetDisplayedDuration(entry, B_SIDE_PLAYER, &duration)
+            ? 10 * duration.remaining + duration.total : 1;
+    }
+    Free(sData);
+    sData = NULL;
+    return sample;
+}
+
+bool32 SampleBattleInfoCapacity(void);
+bool32 SampleBattleInfoCapacity(void)
+{
+    // Independent contract so a smaller array cannot pass by truncating early.
+    enum { expectedCapacity = 96 };
+    static const u8 counts[] = {0, 1, 6, 7, 63, 64, 65, 80, 81, 82, 95, 96, 97, 0};
+    bool32 ok = TRUE;
+    sData = AllocZeroed(sizeof(*sData));
+    for (u32 n = 0; n < ARRAY_COUNT(counts); n++)
+    {
+        Detail_ResetEffects();
+        sData->effectsScrollbarSpriteId = SPRITE_NONE;
+        TryAddActiveStatus(INFO_NONE, TRUE, B_SIDE_PLAYER);
+        TryAddActiveStatus(INFO_COUNT, TRUE, B_SIDE_PLAYER);
+        TryAddActiveStatus(INFO_SUBSTITUTE, FALSE, B_SIDE_PLAYER);
+        ok &= !sData->activeEffectsCount && !sData->effectsOverflow;
+        for (u32 j = 0; j < counts[n]; j++)
+            TryAddActiveStatusTimer(INFO_DYNAMAX, j + 1, expectedCapacity, B_SIDE_PLAYER);
+        u32 count = min(counts[n], expectedCapacity);
+        ok &= sData->effectsOverflow == (counts[n] > count);
+        ok &= sData->activeEffectsCount == count && sData->effectsCursor == 0;
+        ok &= !sData->effectsScroll && sData->effectsScrollbarSpriteId == SPRITE_NONE;
+        if (!ok)
+            break;
+        for (u32 j = 0; j < count; j++)
+        {
+            const struct BattleInfo *entry = &sData->activeEffects[j];
+            ok &= entry->label == INFO_DYNAMAX && entry->durationKnown;
+            ok &= entry->durationRemaining == j + 1 && entry->baseTotalDuration == expectedCapacity;
+        }
+        for (u32 j = 1; j < count; j++)
+        {
+            ok &= Detail_TryMoveEffectCursor(1) && sData->effectsCursor == j;
+            ok &= sData->effectsScroll == (j < 6 ? 0 : j - 5);
+        }
+        ok &= !Detail_TryMoveEffectCursor(1);
+        ok &= sData->effectsCursor == (count ? count - 1 : 0);
+        ok &= sData->effectsScroll == (count > 6 ? count - 6 : 0);
+        ok &= sData->effectsOverflow == (counts[n] > count);
+        for (u32 j = 1; j < count; j++)
+        {
+            ok &= Detail_TryMoveEffectCursor(-1) && sData->effectsCursor == count - 1 - j;
+            ok &= sData->effectsScroll == min(count > 6 ? count - 6 : 0, count - 1 - j);
+        }
+        ok &= !Detail_TryMoveEffectCursor(-1) && !sData->effectsScroll;
+    }
+    Free(sData);
+    sData = NULL;
+    return ok;
+}
+#endif

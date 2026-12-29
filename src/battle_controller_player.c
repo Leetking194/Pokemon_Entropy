@@ -11,6 +11,9 @@
 #include "battle_z_move.h"
 #include "battle_gimmick.h"
 #include "battle_info.h"
+#include "battle_public_types.h"
+#include "berry.h"
+#include "constants/hold_effects.h"
 #include "battle_ai_record.h"
 #include "battle_ai_util.h"
 #include "bg.h"
@@ -36,7 +39,6 @@
 #include "util.h"
 #include "window.h"
 #include "line_break.h"
-#include "config/battle_info.h"
 #include "constants/battle_anim.h"
 #include "constants/battle_move_effects.h"
 #include "constants/battle_partner.h"
@@ -308,9 +310,7 @@ static void HandleInputChooseAction(enum BattlerId battler)
         }
     }
 
-    if (B_INFO_ENABLED
-     && JOY_NEW(B_BATTLE_INFO_BUTTON)
-     && !(B_BATTLE_INFO_BUTTON == L_BUTTON && gSaveBlock2Ptr->optionsButtonMode == OPTIONS_BUTTON_MODE_L_EQUALS_A))
+    if (JOY_NEW(B_BATTLE_INFO_BUTTON) && CanOpenBattleInfo())
     {
         PlaySE(SE_SELECT);
         TryHideLastUsedBallAndBattleInfoMenu();
@@ -433,7 +433,6 @@ static void OpenBattleStatusMenu(enum BattlerId battler)
     if (!gPaletteFade.active)
     {
         gBattlerControllerFuncs[battler] = WaitForBattleStatusMenu;
-        CloseMainBattleScreen();
         CB2_BattleInfoFromBattle();
     }
 }
@@ -497,6 +496,8 @@ void HandleInputChooseTarget(enum BattlerId battler)
             ReloadMoveNames(battler);
         }
         TryToAddMoveInfoWindow();
+        if (B_SHOW_EFFECTIVENESS)
+            MoveSelectionDisplayMoveEffectiveness(CheckTargetTypeEffectiveness(battler), battler);
         DoBounceEffect(battler, BOUNCE_HEALTHBOX, 7, 1);
         DoBounceEffect(battler, BOUNCE_MON, 7, 1);
         EndBounceEffect(gMultiUsePlayerCursor, BOUNCE_HEALTHBOX);
@@ -549,12 +550,10 @@ void HandleInputChooseTarget(enum BattlerId battler)
                 if (!CanTargetBattler(battler, gMultiUsePlayerCursor, move)
                  || (moveTarget == TARGET_OPPONENT && IsOnPlayerSide(gMultiUsePlayerCursor)))
                     validTarget = FALSE;
-
-                if (B_SHOW_EFFECTIVENESS && validTarget)
-                    MoveSelectionDisplayMoveEffectiveness(CheckTypeEffectiveness(battler, gMultiUsePlayerCursor), battler);
-
             } while (!validTarget);
         }
+        if (B_SHOW_EFFECTIVENESS)
+            MoveSelectionDisplayMoveEffectiveness(CheckTypeEffectiveness(battler, gMultiUsePlayerCursor), battler);
         gSprites[gBattlerSpriteIds[gMultiUsePlayerCursor]].callback = SpriteCB_ShowAsMoveTarget;
     }
     else if (JOY_NEW(DPAD_RIGHT | DPAD_DOWN))
@@ -599,8 +598,6 @@ void HandleInputChooseTarget(enum BattlerId battler)
                 default:
                     break;
                 }
-                if (B_SHOW_EFFECTIVENESS)
-                    MoveSelectionDisplayMoveEffectiveness(CheckTypeEffectiveness(battler, gMultiUsePlayerCursor), battler);
 
                 if (!CanTargetBattler(battler, gMultiUsePlayerCursor, move)
                  || (moveTarget == TARGET_OPPONENT && IsOnPlayerSide(gMultiUsePlayerCursor)))
@@ -608,6 +605,8 @@ void HandleInputChooseTarget(enum BattlerId battler)
             } while (i == 0);
         }
 
+        if (B_SHOW_EFFECTIVENESS)
+            MoveSelectionDisplayMoveEffectiveness(CheckTypeEffectiveness(battler, gMultiUsePlayerCursor), battler);
         gSprites[gBattlerSpriteIds[gMultiUsePlayerCursor]].callback = SpriteCB_ShowAsMoveTarget;
     }
 }
@@ -963,6 +962,8 @@ static void ReloadMoveNames(enum BattlerId battler)
     {
         struct ChooseMoveStruct *moveInfo = (struct ChooseMoveStruct *)(&gBattleResources->bufferA[battler][4]);
         MoveSelectionDisplayZMove(GetUsableZMove(battler, moveInfo->moves[gMoveSelectionCursor[battler]]), battler);
+        if (B_SHOW_EFFECTIVENESS)
+            MoveSelectionDisplayMoveEffectiveness(CheckTargetTypeEffectiveness(battler), battler);
     }
     else
     {
@@ -2412,81 +2413,334 @@ enum
     EFFECTIVENESS_EXTREMELY_EFFECTIVE,
 };
 
-static bool32 ShouldShowTypeEffectiveness(u32 targetId)
+// The chart never receives a defender, party pointer or damage context.
+struct PreviewAttack
 {
-    if (IsGhostBattleWithoutScope())
+    enum Move move;
+    enum Type type;
+    bool8 scrappy;
+};
+
+struct PreviewField
+{
+    bool8 grounded, airborne, foresight, miracleEye, tarShot, strongWinds;
+};
+
+static bool32 ShouldShowTypeEffectiveness(enum BattlerId target)
+{
+    if (B_SHOW_EFFECTIVENESS == SHOW_EFFECTIVENESS_ALWAYS)
+        return TRUE;
+
+    u32 dex = SpeciesToNationalPokedexNum(gBattleStruct->publicSpecies[target]);
+    if (!dex || dex > NUM_DEX_FLAG_BYTES * 8)
         return FALSE;
-
     if (B_SHOW_EFFECTIVENESS == SHOW_EFFECTIVENESS_CAUGHT)
-        return GetSetPokedexFlag(SpeciesToNationalPokedexNum(gBattleMons[targetId].species), FLAG_GET_CAUGHT);
+        return GetSetPokedexFlag(dex, FLAG_GET_CAUGHT);
+    return B_SHOW_EFFECTIVENESS == SHOW_EFFECTIVENESS_SEEN && GetSetPokedexFlag(dex, FLAG_GET_SEEN);
+}
 
-    if (B_SHOW_EFFECTIVENESS == SHOW_EFFECTIVENESS_SEEN)
-        return GetSetPokedexFlag(SpeciesToNationalPokedexNum(gBattleMons[targetId].species), FLAG_GET_SEEN);
+static bool32 PreviewGrounded(enum BattlerId b)
+{
+    return (gFieldStatuses & STATUS_FIELD_GRAVITY)
+        || (B_ROOTED_GROUNDING >= GEN_4 && gBattleMons[b].volatiles.root)
+        || gBattleMons[b].volatiles.smackDown;
+}
 
+static bool32 PreviewAirborne(enum BattlerId b)
+{
+    return gBattleMons[b].volatiles.magnetRiseTimer || gBattleMons[b].volatiles.telekinesis;
+}
+
+static enum Type PreviewLocalTera(enum BattlerId b)
+{
+    if (GetActiveGimmick(b) != GIMMICK_TERA && !IsGimmickSelected(b, GIMMICK_TERA))
+        return TYPE_NONE;
+    struct Pokemon copy = *GetBattlerMon(b);
+    return GetMonData(&copy, MON_DATA_TERA_TYPE);
+}
+
+static enum Type PreviewHiddenPower(const struct BattlePokemon *mon)
+{
+    u32 bits = (mon->hpIV & 1) | ((mon->attackIV & 1) << 1) | ((mon->defenseIV & 1) << 2)
+             | ((mon->speedIV & 1) << 3) | ((mon->spAttackIV & 1) << 4) | ((mon->spDefenseIV & 1) << 5);
+    u8 types[NUMBER_OF_MON_TYPES];
+    u32 count = 0;
+    for (u32 t = 0; t < NUMBER_OF_MON_TYPES; t++)
+        if (gTypesInfo[t].isHiddenPowerType)
+            types[count++] = t;
+    return count ? types[(count - 1) * bits / 63] : TYPE_NONE;
+}
+
+static bool32 PreviewTerrainApplies(enum BattlerId b, struct BattlerEffects effects, enum Type tera)
+{
+    if (gFieldTimers.terrain == B_TERRAIN_NONE || IsSemiInvulnerable(b, CHECK_ALL))
+        return FALSE;
+    if (PreviewGrounded(b) || effects.holdEffect == HOLD_EFFECT_IRON_BALL)
+        return TRUE;
+    if (PreviewAirborne(b) || effects.holdEffect == HOLD_EFFECT_AIR_BALLOON
+     || effects.ability == ABILITY_LEVITATE || effects.ability == ABILITY_EELEVATE)
+        return FALSE;
+    if (tera != TYPE_NONE && tera != TYPE_STELLAR)
+        return tera != TYPE_FLYING;
+    for (u32 slot = 0; slot < 3; slot++)
+        if (gBattleMons[b].types[slot] == TYPE_FLYING && (tera || !gBattleMons[b].volatiles.roostActive))
+            return FALSE;
     return TRUE;
 }
 
-static u32 CheckTypeEffectiveness(enum BattlerId battlerAtk, enum BattlerId battlerDef)
+// Pure conversion table in battle_main.c. GetDynamicMoveType also writes ateBoost.
+enum Type TrySetAteType(enum Move move, enum BattlerId battlerAtk, enum Ability attackerAbility);
+
+static enum Type PreviewLocalType(enum BattlerId b, enum Move move, struct BattlerEffects effects)
 {
-    struct ChooseMoveStruct *moveInfo = (struct ChooseMoveStruct *)(&gBattleResources->bufferA[battlerAtk][4]);
-
-    struct DamageContext ctx = {0};
-    ctx.battlerAtk = battlerAtk;
-    ctx.battlerDef = battlerDef;
-    ctx.move = moveInfo->moves[gMoveSelectionCursor[battlerAtk]];
-    ctx.moveType = CheckDynamicMoveType(GetBattlerMon(battlerAtk), ctx.move, battlerAtk, MON_IN_BATTLE);
-    ctx.updateFlags = FALSE;
-    ctx.weather = GetWeather();
-    ctx.terrain = gFieldTimers.terrain;
-    ctx.abilities[ctx.battlerAtk] = GetBattlerAbility(battlerAtk);
-    ctx.holdEffects[ctx.battlerAtk] = GetBattlerHoldEffect(battlerAtk);
-
-    bool32 alwaysConsider = IsBattlerAlly(battlerAtk, battlerDef) || IsAiFlagPresent(AI_FLAG_OMNISCIENT);
-
-    if (GetRecordedPartyMonData(battlerDef)->ability != ABILITY_NONE || alwaysConsider)
+    const struct BattlePokemon *mon = &gBattleMons[b];
+    enum Type type = GetMoveType(move);
+    enum Type tera = PreviewLocalTera(b);
+    enum BattleMoveEffects effect = GetMoveEffect(move);
+    switch (effect)
     {
-        ctx.abilities[ctx.battlerDef] = GetBattlerAbility(battlerDef);
+    case EFFECT_STRUGGLE:
+        return TYPE_MYSTERY;
+    case EFFECT_WEATHER_BALL:
+    {
+        u32 weather = GetAttackerWeather(effects.holdEffect, effects.ability, gBattleWeather);
+        if (weather & B_WEATHER_SUN)
+            return TYPE_FIRE;
+        if (weather & B_WEATHER_RAIN)
+            return TYPE_WATER;
+        if (weather & B_WEATHER_SANDSTORM)
+            return TYPE_ROCK;
+        if (weather & B_WEATHER_ICY_ANY)
+            return TYPE_ICE;
+        return type;
+    }
+    case EFFECT_HIDDEN_POWER:
+        return PreviewHiddenPower(mon);
+    case EFFECT_CHANGE_TYPE_ON_ITEM:
+        return effects.holdEffect == GetMoveEffectArg_HoldEffect(move) ? GetItemSecondaryId(effects.item) : type;
+    case EFFECT_NATURAL_GIFT:
+        return GetItemPocket(effects.item) == POCKET_BERRIES ? gBerries[ItemIdToBerryType(effects.item)].naturalGiftType : type;
+    case EFFECT_TERRAIN_PULSE:
+        return PreviewTerrainApplies(b, effects, tera) ? gBattleTerrainInfo[gFieldTimers.terrain].type : type;
+    case EFFECT_REVELATION_DANCE:
+        if (tera && tera != TYPE_STELLAR)
+            return tera;
+        for (u32 slot = 0; slot < 2; slot++)
+            if (mon->types[slot] != TYPE_MYSTERY && (tera || !mon->volatiles.roostActive || mon->types[slot] != TYPE_FLYING))
+                return mon->types[slot];
+        if (!tera && mon->volatiles.roostActive)
+            return B_ROOST_PURE_FLYING >= GEN_5 ? TYPE_NORMAL : TYPE_MYSTERY;
+        return mon->types[2];
+    case EFFECT_RAGING_BULL:
+        if (mon->species == SPECIES_TAUROS_PALDEA_COMBAT || mon->species == SPECIES_TAUROS_PALDEA_BLAZE
+         || mon->species == SPECIES_TAUROS_PALDEA_AQUA)
+            return GetSpeciesType(mon->species, 1);
+        break;
+    case EFFECT_IVY_CUDGEL:
+        if (mon->species == SPECIES_OGERPON_WELLSPRING || mon->species == SPECIES_OGERPON_WELLSPRING_TERA
+         || mon->species == SPECIES_OGERPON_HEARTHFLAME || mon->species == SPECIES_OGERPON_HEARTHFLAME_TERA
+         || mon->species == SPECIES_OGERPON_CORNERSTONE || mon->species == SPECIES_OGERPON_CORNERSTONE_TERA)
+            return GetSpeciesType(mon->species, 1);
+        break;
+    case EFFECT_TERA_BLAST:
+        if (tera)
+            return tera;
+        break;
+    case EFFECT_TERA_STARSTORM:
+        if (mon->species == SPECIES_TERAPAGOS_STELLAR || (tera && mon->species == SPECIES_TERAPAGOS_TERASTAL))
+            return TYPE_STELLAR;
+        break;
+    case EFFECT_AURA_WHEEL:
+        if (mon->species == SPECIES_MORPEKO_HANGRY && effects.ability != ABILITY_NORMALIZE)
+            return TYPE_DARK;
+        break;
+    default:
+        break;
     }
 
-    if (GetRecordedPartyMonData(battlerDef)->holdEffect != HOLD_EFFECT_NONE || alwaysConsider)
+    if (effects.ability == ABILITY_LIQUID_VOICE && IsSoundMove(move))
+        return TYPE_WATER;
+    if (effects.ability == ABILITY_NORMALIZE)
+        return TYPE_NORMAL;
+    if (type == TYPE_NORMAL && GetActiveGimmick(b) != GIMMICK_DYNAMAX)
     {
-        ctx.holdEffects[ctx.battlerDef] = GetBattlerHoldEffect(battlerDef);
+        enum Type converted = TrySetAteType(move, b, effects.ability);
+        if (converted != TYPE_NONE)
+            return converted;
     }
+    return type;
+}
 
-    uq4_12_t modifier = CalcTypeEffectivenessMultiplier(&ctx);
+static struct PreviewAttack PreviewOfferedAttack(enum BattlerId b, enum Move move)
+{
+    struct BattlerEffects effects = InspectBattlerEffects(b);
+    if (!effects.valid)
+        return (struct PreviewAttack){0};
 
-    if (!ShouldShowTypeEffectiveness(battlerDef))
+    enum Type type;
+    if (gBattleStruct->zmove.viewing || IsGimmickSelected(b, GIMMICK_Z_MOVE))
+    {
+        if (effects.rawHoldEffect != HOLD_EFFECT_Z_CRYSTAL
+         || (GetMoveEffect(move) == EFFECT_WEATHER_BALL && gBattleStruct->dynamicMoveType >= NUMBER_OF_MON_TYPES))
+            return (struct PreviewAttack){0};
+        enum Move signature = GetSignatureZMove(move, gBattleMons[b].species, effects.item);
+        if (signature != MOVE_NONE)
+            move = signature;
+        else if (GetMoveType(move) == GetItemSecondaryId(effects.item))
+            move = GetTypeBasedZMove(move);
+        else
+            return (struct PreviewAttack){0};
+        if (move < FIRST_Z_MOVE || move >= MOVES_COUNT_Z || move == MOVE_Z_STATUS)
+            return (struct PreviewAttack){0};
+        type = GetMoveType(move);
+    }
+    else
+    {
+        type = PreviewLocalType(b, move, effects);
+        if ((type == TYPE_NORMAL && (gFieldStatuses & STATUS_FIELD_ION_DELUGE)) || gBattleMons[b].volatiles.electrified)
+            type = TYPE_ELECTRIC;
+        // G-Max counterparts use the same chart type and discard the base
+        // move's secondary chart rules too. No speculative form lookup.
+        if (move != MOVE_STRUGGLE && (GetActiveGimmick(b) == GIMMICK_DYNAMAX || IsGimmickSelected(b, GIMMICK_DYNAMAX)))
+            move = type < NUMBER_OF_MON_TYPES ? gTypesInfo[type].maxMove : MOVE_NONE;
+    }
+    if (move == MOVE_NONE || move == MOVE_PRESENT || type == TYPE_NONE || type >= NUMBER_OF_MON_TYPES)
+        return (struct PreviewAttack){0};
+    return (struct PreviewAttack){move, type, effects.ability == ABILITY_SCRAPPY || effects.ability == ABILITY_MINDS_EYE};
+}
+
+static bool32 PreviewIgnoresChart(enum Move move)
+{
+    switch (GetMoveEffect(move))
+    {
+    case EFFECT_FIXED_PERCENT_DAMAGE:
+    case EFFECT_FIXED_HP_DAMAGE:
+    case EFFECT_LEVEL_DAMAGE:
+    case EFFECT_PSYWAVE:
+    case EFFECT_BIDE:
+    case EFFECT_REFLECT_DAMAGE:
+        return GetConfig(B_FIXED_DMG_IGNORES_TYPE) < GEN_2;
+    default:
+        return FALSE;
+    }
+}
+
+// Each chart step is a power of two. Sum exponents across both passes
+// before bucketing, so even three distinct resistances remain exact.
+static u32 PreviewChart(struct PreviewAttack attack, struct PublicDefense defense, struct PreviewField field)
+{
+    const u8 members[] = {defense.core[0], defense.core[1], defense.added};
+    enum Move move = attack.move;
+    if (attack.type == TYPE_MYSTERY || PreviewIgnoresChart(move))
+        return EFFECTIVENESS_NORMAL;
+
+    s32 score = 0;
+    u32 passes = GetMoveEffect(move) == EFFECT_TWO_TYPED_MOVE ? 2 : 1;
+    for (u32 pass = 0; pass < passes; pass++)
+    {
+        enum Type type = pass ? GetMoveArgType(move) : attack.type;
+        if (type == TYPE_GROUND && field.airborne && !field.grounded && !MoveIgnoresTypeIfFlyingAndUngrounded(move))
+            return EFFECTIVENESS_NO_EFFECT;
+        if (type == TYPE_FIRE && field.tarShot)
+            score++;
+        for (u32 slot = 0; slot < ARRAY_COUNT(members); slot++)
+        {
+            // GetPublicDefense has already removed duplicate membership.
+            enum Type member = members[slot];
+            if (member == PUBLIC_TYPE_ABSENT)
+                continue;
+            if (MoveHasNoEffectOnSameType(move) && member == GetMoveType(move))
+                return EFFECTIVENESS_NO_EFFECT;
+            if (member == TYPE_FLYING && !field.grounded && MoveIgnoresTypeIfFlyingAndUngrounded(move))
+                return EFFECTIVENESS_NORMAL;
+
+            uq4_12_t mod = GetTypeModifier(type, member);
+            if (!mod && ((member == TYPE_GHOST && (type == TYPE_FIGHTING || type == TYPE_NORMAL) && (field.foresight || attack.scrappy))
+                      || (member == TYPE_DARK && type == TYPE_PSYCHIC && field.miracleEye)
+                      || (member == TYPE_FLYING && type == TYPE_GROUND && field.grounded)))
+                mod = UQ_4_12(1.0);
+            if ((GetMoveEffect(move) == EFFECT_SUPER_EFFECTIVE_ON_ARG && member == GetMoveArgType(move))
+             || (type == TYPE_STELLAR && defense.tera != TYPE_NONE))
+                mod = UQ_4_12(2.0);
+            if (field.strongWinds && member == TYPE_FLYING && mod > UQ_4_12(1.0))
+                mod = UQ_4_12(1.0);
+            if (!mod)
+                return EFFECTIVENESS_NO_EFFECT;
+            score += (mod > UQ_4_12(1.0)) - (mod < UQ_4_12(1.0));
+        }
+    }
+    if (score <= -2)
+        return EFFECTIVENESS_MOSTLY_INEFFECTIVE;
+    if (score >= 2)
+        return EFFECTIVENESS_EXTREMELY_EFFECTIVE;
+    if (score < 0)
+        return EFFECTIVENESS_NOT_VERY_EFFECTIVE;
+    return score ? EFFECTIVENESS_SUPER_EFFECTIVE : EFFECTIVENESS_NORMAL;
+}
+
+static u32 CheckTypeEffectiveness(enum BattlerId b, enum BattlerId target)
+{
+    if (!gMain.inBattle || !gBattleStruct || !gBattleResources || gBattlersCount > MAX_BATTLERS_COUNT
+     || (u32)b >= gBattlersCount || (u32)target >= gBattlersCount || target == b
+     || GetBattlerPosition(b) >= MAX_POSITION_COUNT || !IsOnPlayerSide(b)
+     || gBattlerBattleController[b] != BATTLE_CONTROLLER_PLAYER || gBattleMons[b].species >= NUM_SPECIES
+     || !IsBattlerPresent(b) || gBattlerPartyIndexes[b] >= PARTY_SIZE || gMoveSelectionCursor[b] >= MAX_MON_MOVES)
         return EFFECTIVENESS_CANNOT_VIEW;
 
-    if (modifier == UQ_4_12(0.0))
-        return EFFECTIVENESS_NO_EFFECT; // No effect
-    else if (modifier <= UQ_4_12(0.25))
-        return EFFECTIVENESS_MOSTLY_INEFFECTIVE; // Mostly ineffective
-    else if (modifier <= UQ_4_12(0.5))
-        return EFFECTIVENESS_NOT_VERY_EFFECTIVE; // Not very effective
-    else if (modifier >= UQ_4_12(4.0))
-        return EFFECTIVENESS_EXTREMELY_EFFECTIVE; // Extremely effective
-    else if (modifier >= UQ_4_12(2.0))
-        return EFFECTIVENESS_SUPER_EFFECTIVE; // Super effective
-    return EFFECTIVENESS_NORMAL; // Normal effectiveness
+    const struct ChooseMoveStruct *info = (const void *)&gBattleResources->bufferA[b][4];
+    u32 slot = gMoveSelectionCursor[b];
+    enum Move move = info->moves[slot];
+    if (!info->currentPP[slot] || move == MOVE_NONE || move >= MOVES_COUNT || GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS
+     || !CanTargetBattler(b, target, move))
+        return EFFECTIVENESS_CANNOT_VIEW;
+
+    struct PublicDefense defense = GetPublicDefense(target);
+    if (!defense.available || !ShouldShowTypeEffectiveness(target) || !defense.certain)
+        return EFFECTIVENESS_CANNOT_VIEW;
+
+    struct PreviewAttack attack = PreviewOfferedAttack(b, move);
+    if (!attack.move)
+        return EFFECTIVENESS_CANNOT_VIEW;
+    enum MoveTarget mask = GetMoveTarget(attack.move);
+    if (GetMoveEffect(attack.move) == EFFECT_TERA_STARSTORM && attack.type == TYPE_STELLAR)
+        mask = TARGET_BOTH;
+    if (mask != TARGET_SELECTED && mask != TARGET_SMART && mask != TARGET_BOTH && mask != TARGET_FOES_AND_ALLY
+     && mask != TARGET_OPPONENT && mask != TARGET_RANDOM && mask != TARGET_ALL_BATTLERS)
+        return EFFECTIVENESS_CANNOT_VIEW;
+    if (IsBattlerAlly(b, target)
+     && ((mask != TARGET_SELECTED && mask != TARGET_SMART && mask != TARGET_FOES_AND_ALLY)
+      || GetMoveEffect(attack.move) == EFFECT_HIT_ENEMY_HEAL_ALLY))
+        return EFFECTIVENESS_CANNOT_VIEW;
+
+    // Announced field and volatile effects only. No defender ability,
+    // item, AI history, weather suppression scan or party inspection.
+    struct PreviewField field = {
+        .grounded = PreviewGrounded(target),
+        .airborne = PreviewAirborne(target),
+        .foresight = gBattleMons[target].volatiles.foresight,
+        .miracleEye = gBattleMons[target].volatiles.miracleEye,
+        .tarShot = gBattleMons[target].volatiles.tarShot,
+        .strongWinds = (gBattleWeather & B_WEATHER_STRONG_WINDS) != 0,
+    };
+    return PreviewChart(attack, defense, field);
 }
 
 static u32 CheckTargetTypeEffectiveness(enum BattlerId battler)
 {
-    enum BattlerId battlerFoe = GetOppositeBattler(battler);
-    u32 foeEffectiveness = CheckTypeEffectiveness(battler, battlerFoe);
-
-    if (IsDoubleBattle())
+    u32 best = EFFECTIVENESS_CANNOT_VIEW;
+    if (!gBattleStruct || gBattlersCount > MAX_BATTLERS_COUNT || (u32)battler >= gBattlersCount)
+        return best;
+    for (u32 target = 0; target < gBattlersCount; target++)
     {
-        enum BattlerId partnerFoe = GetPartnerBattler(battlerFoe);
-        u32 partnerFoeEffectiveness = CheckTypeEffectiveness(battler, partnerFoe);
-        if (!IsBattlerAlive(battlerFoe))
-            return partnerFoeEffectiveness;
-        if (IsBattlerAlive(battlerFoe) && IsBattlerAlive(partnerFoe)
-         && partnerFoeEffectiveness > foeEffectiveness)
-            return partnerFoeEffectiveness;
+        if (IsBattlerAlly(battler, target) || !IsBattlerPresent(target))
+            continue;
+        u32 result = CheckTypeEffectiveness(battler, target);
+        if (result == EFFECTIVENESS_CANNOT_VIEW)
+            return result;
+        if (best == EFFECTIVENESS_CANNOT_VIEW || result > best)
+            best = result;
     }
-    return foeEffectiveness; // fallthrough for any other circumstance
+    return best;
 }
 
 static void MoveSelectionDisplayMoveEffectiveness(u32 foeEffectiveness, enum BattlerId battler)
@@ -2498,39 +2752,46 @@ static void MoveSelectionDisplayMoveEffectiveness(u32 foeEffectiveness, enum Bat
     static const u8 notVeryEffectiveIcon[] =  _("{TRIANGLE}");
     static const u8 mostlyIneffectiveIcon[] =  _("{TRIANGLE_UPSIDE_DOWN}");
     static const u8 immuneIcon[] =  _("{BIG_MULT_X}");
-    struct ChooseMoveStruct *moveInfo = (struct ChooseMoveStruct *)(&gBattleResources->bufferA[battler][4]);
-    u8 *txtPtr;
+    u8 *txtPtr = StringCopy(gDisplayedStringBattle, gText_MoveInterfacePP);
 
-    txtPtr = StringCopy(gDisplayedStringBattle, gText_MoveInterfacePP);
-
-    if (!IsBattleMoveStatus(moveInfo->moves[gMoveSelectionCursor[battler]]))
+    switch (foeEffectiveness)
     {
-        switch (foeEffectiveness)
-        {
-        case EFFECTIVENESS_EXTREMELY_EFFECTIVE:
-            StringCopy(txtPtr, extremeleyEffectiveIcon);
-            break;
-        case EFFECTIVENESS_SUPER_EFFECTIVE:
-            StringCopy(txtPtr, superEffectiveIcon);
-            break;
-        case EFFECTIVENESS_NOT_VERY_EFFECTIVE:
-            StringCopy(txtPtr, notVeryEffectiveIcon);
-            break;
-        case EFFECTIVENESS_MOSTLY_INEFFECTIVE:
-            StringCopy(txtPtr, mostlyIneffectiveIcon);
-            break;
-        case EFFECTIVENESS_NO_EFFECT:
-            StringCopy(txtPtr, immuneIcon);
-            break;
-        case EFFECTIVENESS_NORMAL:
-            StringCopy(txtPtr, effectiveIcon);
-            break;
-        default:
-        case EFFECTIVENESS_CANNOT_VIEW:
-            StringCopy(txtPtr, noIcon);
-            break;
-        }
+    case EFFECTIVENESS_EXTREMELY_EFFECTIVE:
+        StringCopy(txtPtr, extremeleyEffectiveIcon);
+        break;
+    case EFFECTIVENESS_SUPER_EFFECTIVE:
+        StringCopy(txtPtr, superEffectiveIcon);
+        break;
+    case EFFECTIVENESS_NOT_VERY_EFFECTIVE:
+        StringCopy(txtPtr, notVeryEffectiveIcon);
+        break;
+    case EFFECTIVENESS_MOSTLY_INEFFECTIVE:
+        StringCopy(txtPtr, mostlyIneffectiveIcon);
+        break;
+    case EFFECTIVENESS_NO_EFFECT:
+        StringCopy(txtPtr, immuneIcon);
+        break;
+    case EFFECTIVENESS_NORMAL:
+        StringCopy(txtPtr, effectiveIcon);
+        break;
+    default:
+    case EFFECTIVENESS_CANNOT_VIEW:
+        StringCopy(txtPtr, noIcon);
+        break;
     }
 
     BattlePutTextOnWindow(gDisplayedStringBattle, B_WIN_PP);
 }
+
+
+#if TESTING
+// Feed the same PP window writer used by the cursor and target callbacks.
+void TestEffectivenessPreview(enum BattlerId attacker, enum BattlerId target);
+void TestEffectivenessPreview(enum BattlerId attacker, enum BattlerId target)
+{
+    u32 result = target == MAX_BATTLERS_COUNT
+        ? CheckTargetTypeEffectiveness(attacker)
+        : CheckTypeEffectiveness(attacker, target);
+    MoveSelectionDisplayMoveEffectiveness(result, attacker);
+}
+#endif

@@ -279,7 +279,7 @@ static bool8 LoadBattlerSpriteGfx(enum BattlerId battler)
             if (IsGhostBattleWithoutScope())
                 DecompressGhostFrontPic(battler);
             else if (!gBattleSpritesDataPtr->battlerData[battler].behindSubstitute)
-                BattleLoadMonSpriteGfx(GetBattlerMon(battler), battler);
+                RestoreBattlerSpriteGfx(battler);
             else
                 BattleLoadSubstituteOrMonSpriteGfx(battler, FALSE);
         }
@@ -291,7 +291,7 @@ static bool8 LoadBattlerSpriteGfx(enum BattlerId battler)
         else if (HasAnyBattleFlags(BATTLE_TYPE_CATCH_TUTORIAL) && position == B_POSITION_PLAYER_LEFT)
             LoadSpritePaletteWithTag(GetTrainerBackPicPalette(CATCH_TUTORIAL_TRAINER_PIC), GetTrainerPicTag(CATCH_TUTORIAL_TRAINER_PIC, FALSE));
         else if (!gBattleSpritesDataPtr->battlerData[battler].behindSubstitute)
-            BattleLoadMonSpriteGfx(GetBattlerMon(battler), battler);
+            RestoreBattlerSpriteGfx(battler);
         else
             BattleLoadSubstituteOrMonSpriteGfx(battler, FALSE);
 
@@ -306,13 +306,23 @@ void CreateBattlerSprite(enum BattlerId battler)
     {
         u8 posY;
         enum BattlerPosition position = GetBattlerPosition(battler);
+        bool32 special = HasAnyBattleFlags(BATTLE_TYPE_GHOST | BATTLE_TYPE_SAFARI | BATTLE_TYPE_CATCH_TUTORIAL);
+        enum Species species = SPECIES_NONE;
+        if (!special)
+        {
+            if (gBattlerPartyIndexes[battler] >= PARTY_SIZE)
+                return;
+            species = GetBattlerReshowSpecies(battler, GetBattlerMon(battler));
+            if (species == SPECIES_NONE && !gBattleSpritesDataPtr->battlerData[battler].behindSubstitute)
+                return;
+        }
 
         if (IsGhostBattleWithoutScope())
             posY = GetGhostSpriteDefault_Y(battler);
         else if (gBattleSpritesDataPtr->battlerData[battler].behindSubstitute)
             posY = GetSubstituteSpriteDefault_Y(battler);
         else
-            posY = GetBattlerSpriteDefault_Y(battler);
+            posY = special ? GetBattlerSpriteDefault_Y(battler) : GetBattlerSpriteFinal_Y(battler, species, FALSE);
 
         if (!IsOnPlayerSide(battler))
         {
@@ -325,7 +335,8 @@ void CreateBattlerSprite(enum BattlerId battler)
                 return;
             if (gBattleStruct->victoryCatchState == VICTORY_CATCH_FAINTED) // Don't create opponent sprite if it has faux-fainted during a victory catch sequence.
                 return;
-            enum Species species = GetMonData(mon, MON_DATA_SPECIES);
+            if (special)
+                species = GetBattlerReshowSpecies(battler, mon);
 
             SetMultiuseSpriteTemplateToPokemon(species, position);
             gBattlerSpriteIds[battler] = CreateSprite(&gMultiuseSpriteTemplate, GetBattlerSpriteCoord(battler, BATTLER_COORD_X_2), posY, GetBattlerSpriteSubpriority(battler));
@@ -365,7 +376,8 @@ void CreateBattlerSprite(enum BattlerId battler)
             if (gBattleStruct->battlerState[battler].notOnField) // Don't create sprite for a mon that has switched out
                 return;
 
-            enum Species species = GetMonData(mon, MON_DATA_SPECIES);
+            if (special)
+                species = GetBattlerReshowSpecies(battler, mon);
 
             SetMultiuseSpriteTemplateToPokemon(species, position);
             gBattlerSpriteIds[battler] = CreateSprite(&gMultiuseSpriteTemplate, GetBattlerSpriteCoord(battler, BATTLER_COORD_X_2), posY, GetBattlerSpriteSubpriority(battler));

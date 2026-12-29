@@ -12,6 +12,7 @@
 #include "constants/hold_effects.h"
 #include "constants/moves.h"
 #include "battle_main.h"
+#include "battle_public_types.h"
 #include "battle_message.h"
 #include "battle_util.h"
 #include "battle_script_commands.h"
@@ -789,6 +790,10 @@ struct BattleStruct
     u8 allowPartingShot:1;
     u8 adrenalineOrbActivated:1; // prevents looping after an adrenaline stat changed
     struct ForecastState forecast[MAX_BATTLERS_COUNT];
+    // Last presented form of each occupant, independent of later disguise donor changes.
+    enum Species publicSpecies[MAX_BATTLERS_COUNT];
+    struct PublicTypeRecord publicTypes[MAX_BATTLERS_COUNT];
+    u8 publicTeraWeather[MAX_BATTLE_TRAINERS];
 };
 
 struct AiBattleData

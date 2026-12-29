@@ -2886,6 +2886,8 @@ static void BattleStartClearSetData(void)
 
 static void ClearSetDataOnLeave(enum BattlerId battlerLeavingField)
 {
+    RetireBattlerPresentation(battlerLeavingField);
+
     // Clear Rage Fist stacks
     if (GetConfig(B_RAGE_FIST) >= GEN_CHAMPIONS)
         GetBattlerPartyState(battlerLeavingField)->timesGotHit = 0;
@@ -3030,6 +3032,9 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     {
         gBattleMons[battlerLeavingField].volatiles.substitute = TRUE;
         gBattleMons[battlerLeavingField].volatiles.substituteHP = volatilesCopy->substituteHP;
+        // The send-out controller preserves this bit, but Scene OFF skips
+        // the outgoing Shed Tail animation that normally sets it.
+        gBattleSpritesDataPtr->battlerData[battlerLeavingField].behindSubstitute = volatilesCopy->substituteHP != 0;
     }
 
     gBattleStruct->battlerState[battlerLeavingField].notOnField = FALSE;
@@ -4401,8 +4406,18 @@ void SwapTurnOrder(u8 id1, u8 id2)
     SWAP(gBattlerByTurnOrder[id1], gBattlerByTurnOrder[id2], temp);
 }
 
-// For AI, so it doesn't 'cheat' by knowing player's ability
-u32 GetBattlerTotalSpeedStat(enum BattlerId battler, enum Ability ability, enum HoldEffect holdEffect)
+// Only resolve the stat inside a qualifying branch. Inspection must never
+// commit the first selection before gameplay reaches its own checkpoint.
+static enum Stat GetParadoxStatForSpeed(enum BattlerId battler, bool32 inspect)
+{
+    if (!inspect)
+        return GetParadoxBoostedStatId(battler);
+
+    enum Stat cached = gBattleMons[battler].volatiles.paradoxBoostedStat;
+    return cached ? cached : GetParadoxHighestStatId(battler);
+}
+
+static u32 CalculateBattlerSpeed(enum BattlerId battler, enum Ability ability, enum HoldEffect holdEffect, bool32 inspect)
 {
     u32 speed = gBattleMons[battler].speed;
 
@@ -4410,7 +4425,7 @@ u32 GetBattlerTotalSpeedStat(enum BattlerId battler, enum Ability ability, enum 
     speed *= gStatStageRatios[gBattleMons[battler].statStages[STAT_SPEED]][0];
     speed /= gStatStageRatios[gBattleMons[battler].statStages[STAT_SPEED]][1];
 
-    u32 weather = GetWeather();
+    u32 weather = inspect ? InspectWeather() : GetWeather();
     // weather abilities
     if (ability == ABILITY_SWIFT_SWIM       && holdEffect != HOLD_EFFECT_UTILITY_UMBRELLA && weather  & B_WEATHER_RAIN)
         speed *= 2;
@@ -4429,9 +4444,9 @@ u32 GetBattlerTotalSpeedStat(enum BattlerId battler, enum Ability ability, enum 
     else if (ability == ABILITY_SLOW_START && gBattleMons[battler].volatiles.slowStartTimer != 0)
         speed /= 2;
     else if ((ability == ABILITY_PROTOSYNTHESIS && !gBattleMons[battler].volatiles.transformed && weather & B_WEATHER_SUN) || gBattleMons[battler].volatiles.boosterEnergyActivated)
-        speed = (GetParadoxBoostedStatId(battler) == STAT_SPEED) ? (speed * 150) / 100 : speed;
+        speed = (GetParadoxStatForSpeed(battler, inspect) == STAT_SPEED) ? (speed * 150) / 100 : speed;
     else if (ability == ABILITY_QUARK_DRIVE && !(gBattleMons[battler].volatiles.transformed) && (gFieldTimers.terrain == B_TERRAIN_ELECTRIC || gBattleMons[battler].volatiles.boosterEnergyActivated))
-        speed = (GetParadoxBoostedStatId(battler) == STAT_SPEED) ? (speed * 150) / 100 : speed;
+        speed = (GetParadoxStatForSpeed(battler, inspect) == STAT_SPEED) ? (speed * 150) / 100 : speed;
     else if (ability == ABILITY_UNBURDEN && gBattleMons[battler].volatiles.unburdenActive)
         speed *= 2;
 
@@ -4465,6 +4480,22 @@ u32 GetBattlerTotalSpeedStat(enum BattlerId battler, enum Ability ability, enum 
         speed /= 4;
 
     return speed;
+}
+
+// Keep caller-supplied ability and item knowledge for AI calculations.
+u32 GetBattlerTotalSpeedStat(enum BattlerId battler, enum Ability ability, enum HoldEffect holdEffect)
+{
+    return CalculateBattlerSpeed(battler, ability, holdEffect, FALSE);
+}
+
+bool32 InspectBattlerSpeed(enum BattlerId battler, u32 *speed)
+{
+    struct BattlerEffects effects = InspectBattlerEffects(battler);
+    if (!effects.valid || GetBattlerPosition(battler) >= MAX_POSITION_COUNT || gBattlerPartyIndexes[battler] >= PARTY_SIZE)
+        return FALSE;
+
+    *speed = CalculateBattlerSpeed(battler, effects.ability, effects.holdEffect, TRUE);
+    return TRUE;
 }
 
 s32 GetChosenMovePriority(enum BattlerId battler, enum Ability ability)

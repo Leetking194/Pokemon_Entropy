@@ -2590,6 +2590,11 @@ static void PlayAnimation(enum BattlerId battler, u8 animId, const u16 *argPtr, 
         return;
     }
 
+    // Disguise normally finishes with this instant swap after the shake.
+    if (animId == B_ANIM_FORM_CHANGE_DISGUISE
+     && (gHitMarker & (HITMARKER_NO_ANIMATIONS | HITMARKER_DISABLE_ANIMATION)))
+        animId = B_ANIM_FORM_CHANGE_INSTANT;
+
     if (animId == B_ANIM_STATS_CHANGE
      || animId == B_ANIM_SNATCH_MOVE
      || animId == B_ANIM_MEGA_EVOLUTION
@@ -3272,6 +3277,7 @@ static void Cmd_switchineffects(void)
     CMD_ARGS(u8 battler);
     enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
 
+    PublishReturningTeraIndicator(battler);
     UpdateSentMonFlags(battler);
 
     if (cmd->battler == BS_FAINTED_MULTIPLE_1)
@@ -5535,6 +5541,7 @@ static void FinalizeCapture(void)
     MarkBattlerForControllerExec(gBattlerAttacker);
     TryBattleFormChange(gBattlerTarget, FORM_CHANGE_END_BATTLE, GetBattlerAbility(gBattlerTarget));
     gBattlescriptCurrInstr = BattleScript_SuccessBallThrow;
+    RetireBattlerPresentation(gBattlerTarget);
     struct Pokemon *caughtMon = GetBattlerMon(gBattlerTarget);
     SetMonData(caughtMon, MON_DATA_POKEBALL, &ballId);
     RestoreCaughtWildMonHeldItem(caughtMon, gBattlerTarget);
@@ -7483,6 +7490,16 @@ void BS_ApplyTerastallization(void)
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
+// After the mandatory animation (including any native species swap), immediately
+// before the result string. Never use the party assignment as a fallback.
+void BS_PublishTerastallization(void)
+{
+    NATIVE_ARGS();
+    bool32 named = gBattleTextBuff1[0] == B_BUFF_PLACEHOLDER_BEGIN && gBattleTextBuff1[1] == B_BUFF_TYPE;
+    PublishTeraType(gBattlerAttacker, named ? gBattleTextBuff1[2] : PUBLIC_TYPE_UNKNOWN, FALSE);
+    gBattlescriptCurrInstr = cmd->nextInstr;
+}
+
 void BS_JumpIfBlockedBySoundproof(void)
 {
     NATIVE_ARGS(u8 battler, const u8 *jumpInstr);
@@ -7868,6 +7885,7 @@ void BS_SetTracedAbility(void)
 {
     NATIVE_ARGS(u8 battler);
     enum BattlerId battler = GetBattlerForBattleScript(cmd->battler);
+    PublishPossibleWeatherLoss(battler);
     OverwriteBattlerAbility(battler, gBattleStruct->tracedAbility[battler]);
     gBattlescriptCurrInstr = cmd->nextInstr;
 }
@@ -8384,6 +8402,18 @@ void BS_HandleFormChange(void)
     }
     else // Update healthbox.
     {
+        enum Species species = gBattleMons[battler].species;
+        if ((species == SPECIES_MIMIKYU_BUSTED || species == SPECIES_MIMIKYU_BUSTED_TOTEM)
+         && gBattleStruct->illusion[battler].state == ILLUSION_OFF)
+        {
+            // A visible Substitute blocks both the animated and instant swaps.
+            // Publish the announced native break here only when the swap was skipped.
+            if (cmd->caseId == 2 && gBattleSpritesDataPtr->battlerData[battler].behindSubstitute)
+                PublishNativeForm(battler, species);
+            else if (cmd->caseId != 2 && (gHitMarker & (HITMARKER_NO_ANIMATIONS | HITMARKER_DISABLE_ANIMATION)))
+                PublishBattlerSpecies(battler, species);
+        }
+
         UpdateHealthboxAttribute(gHealthboxSpriteIds[battler], GetBattlerMon(battler), HEALTHBOX_ALL);
         if (!IsOnPlayerSide(battler))
             SetBattlerShadowSpriteCallback(battler, gBattleMons[battler].species);
@@ -8537,13 +8567,13 @@ void BS_HandleTrainerSlideMsg(void)
         if (IsBattlerAlive(battler))
         {
             SetBattlerShadowSpriteCallback(battler, gBattleMons[battler].species);
-            BattleLoadMonSpriteGfx(GetBattlerMon(battler), battler);
+            RestoreBattlerSpriteGfx(battler);
         }
         enum BattlerId partner = GetPartnerBattler(battler);
         if (IsBattlerAlive(partner))
         {
             SetBattlerShadowSpriteCallback(partner, gBattleMons[partner].species);
-            BattleLoadMonSpriteGfx(GetBattlerMon(partner), partner);
+            RestoreBattlerSpriteGfx(partner);
         }
     }
     gBattlescriptCurrInstr = cmd->nextInstr;
@@ -8988,11 +9018,15 @@ void BS_UpdateDynamax(void)
         }
         else
         {
-            // Sample the raw ability independently on entry and exit. It can
-            // change during Max, or be suppressed without being replaced.
+            // This HP refresh reloads party defaults without changing form.
+            // Sample raw ability and all three live slots separately at each
+            // edge so changes during Max survive, including spent types.
             enum Ability ability = active->ability;
+            enum Type types[ARRAY_COUNT(active->types)];
+            memcpy(types, active->types, sizeof(types));
             RecalcBattlerStats(battler, mon, entering, FALSE);
             active->ability = ability;
+            memcpy(active->types, types, sizeof(types));
         }
     }
 

@@ -13,6 +13,7 @@
  *    output since the previous P/E/K/F/A and increment the number of
  *    passes/expected fails/known fails/assumption fails/fails.
  */
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
@@ -415,6 +416,16 @@ static void exit2(int _)
     exit(2);
 }
 
+static pid_t wait_for_child(pid_t pid, int *status)
+{
+    pid_t result;
+    do
+    {
+        result = waitpid(pid, status, 0);
+    } while (result == -1 && errno == EINTR);
+    return result;
+}
+
 static int compare_addresses(const void *a, const void *b)
 {
     const struct Symbol *sa = a, *sb = b;
@@ -670,7 +681,7 @@ int main(int argc, char *argv[])
             else
             {
                 int wstatus;
-                if (waitpid(patchelfpid, &wstatus, 0) == -1)
+                if (wait_for_child(patchelfpid, &wstatus) == -1)
                 {
                     perror("waitpid patchelfpid failed");
                     _exit(2);
@@ -699,7 +710,7 @@ int main(int argc, char *argv[])
             else
             {
                 int wstatus;
-                if (waitpid(objcopypid, &wstatus, 0) == -1)
+                if (wait_for_child(objcopypid, &wstatus) == -1)
                 {
                     perror("waitpid objcopy failed");
                     _exit(2);
@@ -821,15 +832,21 @@ int main(int argc, char *argv[])
     for (int i = 0; i < nrunners; i++)
     {
         int wstatus;
-        if (waitpid(runners[i].pid, &wstatus, 0) == -1)
-        {
-            perror("waitpid runners[i] failed");
-            exit(2);
-        }
+        pid_t pid = runners[i].pid;
+        // Keep reaping the other workers even on infrastructure failure.
+        int worker_code = 2;
+        if (wait_for_child(pid, &wstatus) == -1)
+            fprintf(stderr, "worker %d (pid %ld): waitpid failed: %s\n", i, (long)pid, strerror(errno));
+        else if (WIFEXITED(wstatus))
+            worker_code = WEXITSTATUS(wstatus);
+        else if (WIFSIGNALED(wstatus))
+            fprintf(stderr, "worker %d (pid %ld): terminated by signal %d\n", i, (long)pid, WTERMSIG(wstatus));
+        else
+            fprintf(stderr, "worker %d (pid %ld): unexpected wait status %d\n", i, (long)pid, wstatus);
+        if (worker_code > exit_code)
+            exit_code = worker_code;
         if (runners[i].output_buffer_size > 0)
             fwrite(runners[i].output_buffer, 1, runners[i].output_buffer_size, stdout);
-        if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) > exit_code)
-            exit_code = WEXITSTATUS(wstatus);
         passes += runners[i].passes;
         expected_fails += runners[i].expected_fails;
         expected_fails_passing += runners[i].expected_fails_passing;

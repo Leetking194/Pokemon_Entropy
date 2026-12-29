@@ -58,7 +58,9 @@ BattleScript_Terastallization::
 	waitanimation
 	applyterastallization
 	playanimation BS_ATTACKER, B_ANIM_TERA_ACTIVATE
+BattleScript_TeraActivateWait::
 	waitanimation
+	callnative BS_PublishTerastallization
 	printstring STRINGID_PKMNTERASTALLIZEDINTO
 	waitmessage B_WAIT_TIME_LONG
 	end3
@@ -74,6 +76,7 @@ BattleScript_TeraFormChange::
 	applyterastallization
 	playanimation BS_ATTACKER, B_ANIM_TERA_ACTIVATE
 	waitanimation
+	callnative BS_PublishTerastallization
 	printstring STRINGID_PKMNTERASTALLIZEDINTO
 	waitmessage B_WAIT_TIME_LONG
 	switchinabilities BS_ATTACKER
@@ -2704,8 +2707,13 @@ BattleScript_BattlerFormChangeDisguise::
 	waitanimation
 	printstring STRINGID_PKMNDISGUISEWASBUSTED
 	waitmessage B_WAIT_TIME_SHORT
-	call BattleScript_BattlerFormChangeFromAfterAnimation
+	call BattleScript_DisguiseAfterAnimation
 	goto BattleScript_ApplyDisguiseFormChangeHPLoss
+
+BattleScript_DisguiseAfterAnimation:
+	handleformchange BS_SCRIPTING, 2 @ native Disguise completion, including skipped animation
+	switchinabilities BS_SCRIPTING
+	return
 
 BattleScript_DisguiseBreak::
 	call BattleScript_AbilityPopUp
@@ -4832,6 +4840,7 @@ BattleScript_DynamaxEnds::
 	flushtextbox
 	updatedynamax
 	playanimation BS_SCRIPTING, B_ANIM_FORM_CHANGE
+BattleScript_MaxEndWait::
 	waitanimation
 	return
 
@@ -4839,6 +4848,7 @@ BattleScript_DynamaxEnds_Ret::
 	flushtextbox
 	updatedynamax
 	playanimation BS_SCRIPTING, B_ANIM_FORM_CHANGE
+BattleScript_MaxEndRetWait::
 	waitanimation
 	pause B_WAIT_TIME_SHORT
 	return

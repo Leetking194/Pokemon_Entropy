@@ -106,6 +106,18 @@ bool32 TryPrimalReversion(enum BattlerId battler);
 bool32 IsNeutralizingGasOnField(void);
 bool32 HasMoldBreakerEffect(enum BattlerId battler, enum Ability ability, enum Move move);
 bool32 IsMoldBreakerTypeAbility(enum BattlerId battler, enum Ability ability, enum Move move);
+// Live battle data only. Callers must enforce information visibility.
+struct BattlerEffects
+{
+    bool8 valid;
+    enum Ability rawAbility;
+    enum Ability ability; // Lasting availability, ignoring move-specific bypass.
+    enum Item item;
+    enum HoldEffect rawHoldEffect;
+    enum HoldEffect holdEffect; // Ordinary held effect, not raw-ID eligibility.
+};
+
+struct BattlerEffects InspectBattlerEffects(enum BattlerId battler);
 enum Ability GetBattlerAbilityIgnoreMoldBreaker(enum BattlerId battler);
 enum Ability GetBattlerAbilityNoAbilityShield(enum BattlerId battler);
 enum Ability GetBattlerAbilityInternal(enum BattlerId battler, bool32 ignoreMoldBreaker, bool32 noAbilityShield);
@@ -205,6 +217,7 @@ bool32 BlocksPrankster(enum Move move, enum BattlerId battlerPrankster, enum Bat
 bool32 PickupHasValidTarget(enum BattlerId battler);
 bool32 CantPickupItem(u32 battler);
 u32 GetWeather(void);
+u32 InspectWeather(void);
 u32 GetAttackerWeather(enum HoldEffect holdEffect, enum Ability ability, u32 weather);
 bool32 IsBattlerWeatherAffected(enum HoldEffect holdEffect, u32 weather, u32 weatherFlags);
 enum MoveTarget GetBattlerMoveSelectionTargetType(enum BattlerId battler, enum Move move);

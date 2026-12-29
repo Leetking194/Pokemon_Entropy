@@ -1642,6 +1642,7 @@ bool32 MoodyCantLowerStat(u32 stat)
 
 void TryToRevertMimicryAndFlags(void)
 {
+    ExpirePublicTerrain();
     for (enum BattlerId battler = 0; battler < gBattlersCount; battler++)
     {
         gBattleMons[battler].volatiles.terrainAbilityDone = FALSE;
@@ -2987,6 +2988,7 @@ bool32 TryUpdateForecast(enum BattlerId battler)
 
     gBattleScripting.battler = gBattlerAbility = battler;
     gBattleScripting.abilityPopupOverwrite = ABILITY_FORECAST;
+    PublishWeatherAdaptation(battler, gBattleWeather);
     BattleScriptCall(BattleScript_ForecastAdapted);
     return TRUE;
 }
@@ -3764,6 +3766,7 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 gEffectBattler = gBattlerAbility = battler;
                 SET_BATTLER_TYPE(battler, moveType);
                 PREPARE_TYPE_BUFFER(gBattleTextBuff1, moveType);
+                PublishTypeReplacement(battler, moveType);
                 BattleScriptCall(BattleScript_ColorChangeActivates);
                 effect++;
             }
@@ -3916,6 +3919,7 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 gBattleScripting.battler = battler;
                 gLastUsedAbility = gBattleMons[gBattlerAttacker].ability;
                 OverwriteBattlerAbility(gBattlerAttacker, gBattleMons[battler].ability);
+                PublishPossibleWeatherLoss(gBattlerAttacker);
                 BattleScriptCall(BattleScript_MummyActivates);
                 effect++;
                 break;
@@ -3944,6 +3948,8 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 gLastUsedAbility = gBattleMons[gBattlerAttacker].ability;
                 OverwriteBattlerAbility(gBattlerAttacker, gBattleMons[battler].ability);
                 OverwriteBattlerAbility(battler, gLastUsedAbility);
+                PublishPossibleWeatherLoss(gBattlerAttacker);
+                PublishPossibleWeatherLoss(battler);
                 BattleScriptCall(BattleScript_WanderingSpiritActivates);
                 effect++;
                 break;
@@ -4735,6 +4741,10 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                     RestoreForecastTypes(battlerDef);
             }
 
+            // The announcement does not disclose individual Shield exceptions.
+            for (enum BattlerId i = 0; i < gBattlersCount; i++)
+                if (i != battler)
+                    PublishPossibleWeatherLoss(i);
             gBattleMons[battler].volatiles.neutralizingGas = TRUE;
             gBattlerAbility = battler;
             gBattleCommunication[MULTISTRING_CHOOSER] = B_MSG_SWITCHIN_NEUTRALIZING_GAS;
@@ -4918,6 +4928,7 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 gBattleMons[battler].volatiles.terrainAbilityDone = TRUE;
                 ChangeTypeBasedOnTerrain(battler);
                 gBattlerAbility = gBattleScripting.battler = battler;
+                PublishTerrainType(battler, gBattleTerrainInfo[gFieldTimers.terrain].type);
                 BattleScriptCall(BattleScript_MimicryActivates);
                 effect++;
             }
@@ -5013,12 +5024,16 @@ enum Ability GetBattlerAbility(enum BattlerId battler)
     return GetBattlerAbilityInternal(battler, FALSE, FALSE);
 }
 
-enum Ability GetBattlerAbilityInternal(enum BattlerId battler, bool32 ignoreMoldBreaker, bool32 noAbilityShield)
+static bool32 IsPartyEffectContext(enum BattlerId battler)
 {
-    bool32 hasAbilityShield = !noAbilityShield && GetBattlerHoldEffectIgnoreAbility(battler) == HOLD_EFFECT_ABILITY_SHIELD;
+    return gBattleStruct->battlerState[battler].notOnField || gSpecialStatuses[battler].attackerInParty;
+}
+
+static enum Ability ResolveBattlerAbility(enum BattlerId battler, bool32 ignoreMoldBreaker, bool32 hasAbilityShield)
+{
     bool32 abilityCantBeSuppressed = gAbilitiesInfo[gBattleMons[battler].ability].cantBeSuppressed;
 
-    if (gBattleStruct->battlerState[battler].notOnField || gSpecialStatuses[battler].attackerInParty)
+    if (IsPartyEffectContext(battler))
         return ABILITY_NONE;
 
     if (abilityCantBeSuppressed)
@@ -5047,6 +5062,12 @@ enum Ability GetBattlerAbilityInternal(enum BattlerId battler, bool32 ignoreMold
         return ABILITY_NONE;
 
     return gBattleMons[battler].ability;
+}
+
+enum Ability GetBattlerAbilityInternal(enum BattlerId battler, bool32 ignoreMoldBreaker, bool32 noAbilityShield)
+{
+    bool32 hasAbilityShield = !noAbilityShield && GetBattlerHoldEffectIgnoreAbility(battler) == HOLD_EFFECT_ABILITY_SHIELD;
+    return ResolveBattlerAbility(battler, ignoreMoldBreaker, hasAbilityShield);
 }
 
 bool32 IsBattlerLoafing(enum BattlerId battler)
@@ -5960,51 +5981,66 @@ enum HoldEffect GetBattlerHoldEffectIgnoreAbility(enum BattlerId battler)
     return GetBattlerHoldEffectInternal(battler, ABILITY_NONE);
 }
 
-enum HoldEffect GetBattlerHoldEffectInternal(enum BattlerId battler, enum Ability ability)
+static enum HoldEffect ReadBattlerHoldEffect(enum BattlerId battler)
 {
-    enum HoldEffect holdEffect;
-
-    if (gBattleStruct->battlerState[battler].notOnField)
-        return HOLD_EFFECT_NONE;
-    if (gSpecialStatuses[battler].attackerInParty)
-        return HOLD_EFFECT_NONE;
-
-    if (gBattleMons[battler].volatiles.embargoTimer
-     || gFieldStatuses & STATUS_FIELD_MAGIC_ROOM
-     || (ability == ABILITY_KLUTZ && !gBattleMons[battler].volatiles.gastroAcid))
-    {
-        if (gBattleMons[battler].item == ITEM_ENIGMA_BERRY_E_READER)
-            holdEffect = gEnigmaBerries[battler].holdEffect;
-        else
-            holdEffect = GetItemHoldEffect(gBattleMons[battler].item);
-
-        if (holdEffect == HOLD_EFFECT_DOUBLE_PRIZE)
-        {
-            gPotentialItemEffectBattler = battler;
-            return holdEffect;
-        }
-        return HOLD_EFFECT_NONE;
-    }
-
-    gPotentialItemEffectBattler = battler;
     if (gBattleMons[battler].item == ITEM_ENIGMA_BERRY_E_READER)
         return gEnigmaBerries[battler].holdEffect;
-    else
-        return GetItemHoldEffect(gBattleMons[battler].item);
+    return GetItemHoldEffect(gBattleMons[battler].item);
+}
+
+// Test negation separately from the effect value. Even an empty slot can
+// attribute an ordinary lookup, while a blocked lookup preserves the caller.
+static bool32 IsHoldEffectBlocked(enum BattlerId battler, enum Ability ability, enum HoldEffect effect)
+{
+    return effect != HOLD_EFFECT_DOUBLE_PRIZE
+        && (gBattleMons[battler].volatiles.embargoTimer
+         || gFieldStatuses & STATUS_FIELD_MAGIC_ROOM
+         || (ability == ABILITY_KLUTZ && !gBattleMons[battler].volatiles.gastroAcid));
+}
+
+enum HoldEffect GetBattlerHoldEffectInternal(enum BattlerId battler, enum Ability ability)
+{
+    if (IsPartyEffectContext(battler))
+        return HOLD_EFFECT_NONE;
+
+    enum HoldEffect effect = ReadBattlerHoldEffect(battler);
+    if (IsHoldEffectBlocked(battler, ability, effect))
+        return HOLD_EFFECT_NONE;
+
+    gPotentialItemEffectBattler = battler;
+    return effect;
 }
 
 enum HoldEffect GetBattlerHoldEffectIgnoreNegation(enum BattlerId battler)
 {
-    if (gBattleStruct->battlerState[battler].notOnField)
-        return HOLD_EFFECT_NONE;
-    if (gSpecialStatuses[battler].attackerInParty)
+    if (IsPartyEffectContext(battler))
         return HOLD_EFFECT_NONE;
 
     gPotentialItemEffectBattler = battler;
-    if (gBattleMons[battler].item == ITEM_ENIGMA_BERRY_E_READER)
-        return gEnigmaBerries[battler].holdEffect;
-    else
-        return GetItemHoldEffect(gBattleMons[battler].item);
+    return ReadBattlerHoldEffect(battler);
+}
+
+struct BattlerEffects InspectBattlerEffects(enum BattlerId battler)
+{
+    if (gBattleStruct == NULL || gBattlersCount > MAX_BATTLERS_COUNT
+     || (u32)battler >= gBattlersCount || !IsBattlerAlive(battler) || IsPartyEffectContext(battler)
+     || gBattleMons[battler].ability >= ABILITIES_COUNT || gBattleMons[battler].item >= ITEMS_COUNT)
+        return (struct BattlerEffects){0};
+
+    struct BattlerEffects result = {
+        .valid = TRUE,
+        .rawAbility = gBattleMons[battler].ability,
+        .item = gBattleMons[battler].item,
+        .rawHoldEffect = ReadBattlerHoldEffect(battler),
+    };
+    // Shield ignores Klutz when resolving the ability. Only then can the
+    // ordinary item check use the resulting ability without a recursive lookup.
+    bool32 shield = result.rawHoldEffect == HOLD_EFFECT_ABILITY_SHIELD
+                 && !IsHoldEffectBlocked(battler, ABILITY_NONE, result.rawHoldEffect);
+    result.ability = ResolveBattlerAbility(battler, TRUE, shield);
+    result.holdEffect = IsHoldEffectBlocked(battler, result.ability, result.rawHoldEffect)
+                      ? HOLD_EFFECT_NONE : result.rawHoldEffect;
+    return result;
 }
 
 u32 GetBattlerHoldEffectParam(enum BattlerId battler)
@@ -9840,11 +9876,44 @@ bool32 PickupHasValidTarget(enum BattlerId battler)
     return FALSE;
 }
 
-u32 GetWeather(void)
+static bool32 HasWeatherEffectInternal(bool32 inspect)
 {
-    if (gBattleWeather == B_WEATHER_NONE || !HasWeatherEffect())
+    for (enum BattlerId battler = 0; battler < gBattlersCount; battler++)
+    {
+        enum Ability ability = inspect ? InspectBattlerEffects(battler).ability : GetBattlerAbility(battler);
+        switch (ability)
+        {
+        case ABILITY_CLOUD_NINE:
+        case ABILITY_AIR_LOCK:
+            return FALSE;
+        default:
+            break;
+        }
+    }
+
+    return TRUE;
+}
+
+bool32 HasWeatherEffect(void)
+{
+    return HasWeatherEffectInternal(FALSE);
+}
+
+static u32 ResolveWeather(bool32 inspect)
+{
+    if (gBattleWeather == B_WEATHER_NONE || !HasWeatherEffectInternal(inspect))
         return B_WEATHER_NONE;
     return gBattleWeather;
+}
+
+u32 GetWeather(void)
+{
+    return ResolveWeather(FALSE);
+}
+
+u32 InspectWeather(void)
+{
+    return ResolveWeather(TRUE);
 }
 
 u32 GetAttackerWeather(enum HoldEffect holdEffect, enum Ability ability, u32 weather)
@@ -10245,6 +10314,8 @@ static void ShowHpMode(enum BattlerId battler, enum Ability ability, bool32 acti
     gBattleCommunication[MULTISTRING_CHOOSER] = active ? B_MSG_ZEN_MODE_TRIGGERED : B_MSG_ZEN_MODE_ENDED;
     if (gBattleMons[battler].ability == ability)
         RecordAbilityBattle(battler, ability);
+    if (!native)
+        PublishModeType(battler, ability == ABILITY_ZEN_MODE ? TYPE_PSYCHIC : TYPE_FIRE, active);
     BattleScriptCall(native ? BattleScript_ZenMode : BattleScript_VirtualMode);
 }
 
@@ -10474,6 +10545,7 @@ void ApplyZeroToHeroStats(enum BattlerId battler)
 
 void ResetSplitStats(enum BattlerId battler)
 {
+    gBattleMons[battler].copiedMode = COPIED_MODE_NONE;
     gBattleMons[battler].splitAttack = gBattleMons[battler].splitDefense = FALSE;
     gBattleStruct->battlerState[battler].powerSplit = FALSE;
     gBattleStruct->battlerState[battler].guardSplit = FALSE;
@@ -11132,24 +11204,6 @@ void ClearPursuitValuesIfSet(enum BattlerId battler)
 {
     if (gBattleStruct->battlerState[battler].pursuitTarget)
         ClearPursuitValues();
-}
-
-bool32 HasWeatherEffect(void)
-{
-    for (enum BattlerId battler = 0; battler < gBattlersCount; battler++)
-    {
-        enum Ability ability = GetBattlerAbility(battler);
-        switch (ability)
-        {
-        case ABILITY_CLOUD_NINE:
-        case ABILITY_AIR_LOCK:
-            return FALSE;
-        default:
-            break;
-        }
-    }
-
-    return TRUE;
 }
 
 bool32 TrySwitchInEjectPack(enum EjectPackTiming timing)

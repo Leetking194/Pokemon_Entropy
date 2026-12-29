@@ -558,6 +558,9 @@ extern const u8 BattleScript_RemoveGenericType[];
 
 // dynamax and max raids
 extern const u8 BattleScript_DynamaxBegins[];
+extern const u8 BattleScript_MaxEndWait[];
+extern const u8 BattleScript_MaxEndRetWait[];
+extern const u8 BattleScript_TeraActivateWait[];
 extern const u8 BattleScript_DynamaxEnds[];
 extern const u8 BattleScript_DynamaxEnds_Ret[];
 extern const u8 BattleScript_MoveBlockedByDynamax[];

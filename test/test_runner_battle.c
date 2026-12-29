@@ -66,7 +66,57 @@ const struct Trainer gBattlePartners[DIFFICULTY_COUNT][PARTNER_COUNT] =
 
 // Alias sBackupMapData to avoid using heap.
 struct BattleTestRunnerState *const gBattleTestRunnerState = (void *)sBackupMapData;
-STATIC_ASSERT(sizeof(struct BattleTestRunnerState) <= sizeof(sBackupMapData), sBackupMapDataSpace);
+// Low to high: state, bounded results, red zone, descending APCS stack.
+// 4096 leaves 1700 bytes over the measured 2396-byte nested battle case.
+// A software red zone detects writes, not an SP jump over the entire band.
+#define TEST_STACK_BYTES 4096
+#define RED_ZONE_BYTES 256
+#define STACK_TOP ((u8 *)sBackupMapData + sizeof(sBackupMapData))
+#define RED_ZONE (STACK_TOP - TEST_STACK_BYTES - RED_ZONE_BYTES)
+#define RESULTS_START ((u8 *)sBackupMapData + sizeof(*STATE))
+#define RESULTS_BYTES (sizeof(sBackupMapData) - TEST_STACK_BYTES - RED_ZONE_BYTES - sizeof(*STATE))
+STATIC_ASSERT(sizeof(*STATE) + TEST_STACK_BYTES + RED_ZONE_BYTES <= sizeof(sBackupMapData), sBackupMapDataSpace);
+STATIC_ASSERT(sizeof(*STATE) % 4 == 0 && sizeof(sBackupMapData) % 4 == 0, battleScratchAlignment);
+
+// Separate from map scratch and never addressed via the test's counters.
+static EWRAM_DATA struct
+{
+    u32 declared;
+    u32 index;
+    bool8 started;
+    bool8 finished;
+    bool8 failed;
+} sProgress;
+
+static void BeginDiscovery(void)
+{
+    memset(STATE, 0, sizeof(*STATE));
+    DATA.stack = STACK_TOP - TEST_STACK_BYTES;
+    memset(&sProgress, 0, sizeof(sProgress));
+    memset(RED_ZONE, 0xA5, RED_ZONE_BYTES);
+}
+
+static bool32 ScratchIntact(void)
+{
+    const volatile u8 *guard = RED_ZONE;
+    for (u32 n = 0; n < RED_ZONE_BYTES; n++)
+        if (guard[n] != 0xA5)
+            return FALSE;
+    return !sProgress.failed
+        && STATE->parameters == sProgress.declared
+        && STATE->runParameter == sProgress.index
+        && DATA.stack == STACK_TOP - TEST_STACK_BYTES
+        && STATE->parametersCount <= 0xFFFF
+        && STATE->results == (sProgress.started ? RESULTS_START : NULL);
+}
+
+static void ProtectionError(void)
+{
+    sProgress.failed = TRUE;
+    gTestRunnerState.expectedFailState = NO_EXPECT_FAIL;
+    gTestRunnerState.expectedResult = TEST_RESULT_PASS;
+    Test_ExitWithResult(TEST_RESULT_ERROR, SourceLine(0), "Battle test stack, result capacity or parameter integrity error");
+}
 
 static void CB2_BattleTest_NextParameter(void);
 static void CB2_BattleTest_NextTrial(void);
@@ -191,7 +241,7 @@ NAKED static void InvokeOneVsTwoTestFunctionWithStack(void *results, u32 i, stru
         .pool");
 }
 
-// Calls test->function, but pointing its stack at DATA.stack so that
+// Calls test->function, but pointing its stack at STACK_TOP so that
 // local variables are live after the function returns (and so can be
 // referenced by HP_BAR, or the next call, etc).
 // NOTE: This places the stack in EWRAM which has longer waitstates than
@@ -199,6 +249,8 @@ NAKED static void InvokeOneVsTwoTestFunctionWithStack(void *results, u32 i, stru
 // and b) mga-rom-test isn't meaningfully limited by the GBA frame rate.
 static void InvokeTestFunction(const struct BattleTest *test)
 {
+    if (!ScratchIntact())
+        ProtectionError();
     STATE->parametersCount = 0;
     // 2 bits per battler; battler0/1 are always trainer0/1, respectively
     DATA.battlerTrainers = B_TRAINER_OPPONENT_A << 2;
@@ -208,29 +260,31 @@ static void InvokeTestFunction(const struct BattleTest *test)
     case BATTLE_TEST_WILD:
     case BATTLE_TEST_GHOST:
     case BATTLE_TEST_AI_SINGLES:
-        InvokeSingleTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], test->function.singles, &DATA.stack[BATTLE_TEST_STACK_SIZE]);
+        InvokeSingleTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], test->function.singles, STACK_TOP);
         break;
     case BATTLE_TEST_DOUBLES:
     case BATTLE_TEST_AI_DOUBLES:
         DATA.battlerTrainers |= B_TRAINER_OPPONENT_A << 6;
-        InvokeDoubleTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.doubles, &DATA.stack[BATTLE_TEST_STACK_SIZE]);
+        InvokeDoubleTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.doubles, STACK_TOP);
         break;
     case BATTLE_TEST_MULTI:
     case BATTLE_TEST_AI_MULTI:
         DATA.battlerTrainers |= (B_TRAINER_PARTNER << 4 | B_TRAINER_OPPONENT_B << 6);
-        InvokeMultiTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.multi, &DATA.stack[BATTLE_TEST_STACK_SIZE]);
+        InvokeMultiTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.multi, STACK_TOP);
         break;
     case BATTLE_TEST_TWO_VS_ONE:
     case BATTLE_TEST_AI_TWO_VS_ONE:
         DATA.battlerTrainers |= (B_TRAINER_PARTNER << 4 | B_TRAINER_OPPONENT_A << 6);
-        InvokeTwoVsOneTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.two_vs_one, &DATA.stack[BATTLE_TEST_STACK_SIZE]);
+        InvokeTwoVsOneTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.two_vs_one, STACK_TOP);
         break;
     case BATTLE_TEST_ONE_VS_TWO:
     case BATTLE_TEST_AI_ONE_VS_TWO:
         DATA.battlerTrainers |= B_TRAINER_OPPONENT_B << 6;
-        InvokeOneVsTwoTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.one_vs_two, &DATA.stack[BATTLE_TEST_STACK_SIZE]);
+        InvokeOneVsTwoTestFunctionWithStack(STATE->results, STATE->runParameter, &gBattleMons[B_POSITION_PLAYER_LEFT], &gBattleMons[B_POSITION_OPPONENT_LEFT], &gBattleMons[B_POSITION_PLAYER_RIGHT], &gBattleMons[B_POSITION_OPPONENT_RIGHT], test->function.one_vs_two, STACK_TOP);
         break;
     }
+    if (!ScratchIntact() || (sProgress.started && STATE->parametersCount != sProgress.declared))
+        ProtectionError();
 }
 
 static const struct BattleTest *GetBattleTest(void)
@@ -299,7 +353,7 @@ static u32 BattleTest_EstimateCost(void *data)
 {
     u32 cost;
     const struct BattleTest *test = data;
-    memset(STATE, 0, sizeof(*STATE));
+    BeginDiscovery();
     InitTestBattlers(test);
     STATE->runRandomly = TRUE;
     ResetStartingStatuses();
@@ -317,15 +371,17 @@ static u32 BattleTest_EstimateCost(void *data)
 static void BattleTest_SetUp(void *data)
 {
     const struct BattleTest *test = data;
-    memset(STATE, 0, sizeof(*STATE));
+    BeginDiscovery();
     InitTestBattlers(test);
     InvokeTestFunction(test);
     STATE->parameters = STATE->parametersCount;
     if (STATE->parametersCount == 0 && test->resultsSize > 0)
         Test_ExitWithResult(TEST_RESULT_INVALID, SourceLine(0), "results without PARAMETRIZE");
-    if (sizeof(*STATE) + test->resultsSize * STATE->parameters > sizeof(sBackupMapData))
-        Test_ExitWithResult(TEST_RESULT_ERROR, SourceLine(0), "OOM: STATE (%d) + STATE->results (%d) too big for sBackupMapData (%d)", sizeof(*STATE), test->resultsSize * STATE->parameters, sizeof(sBackupMapData));
-    STATE->results = (void *)((char *)sBackupMapData + sizeof(struct BattleTestRunnerState));
+    if (STATE->parameters && test->resultsSize > RESULTS_BYTES / STATE->parameters)
+        ProtectionError();
+    sProgress.declared = STATE->parameters;
+    sProgress.started = TRUE;
+    STATE->results = RESULTS_START;
     memset(STATE->results, 0, test->resultsSize * STATE->parameters);
     STATE->hasTornDownBattle = FALSE;
 }
@@ -430,7 +486,12 @@ static void BattleTest_Run(void *data)
     const rng_value_t defaultSeed = RNG_SEED_DEFAULT;
     const struct BattleTest *test = data;
 
+    if (!ScratchIntact() || sProgress.finished)
+        ProtectionError();
+    // Clear only between parameters. Capture pointers live until THEN.
+    memset(STACK_TOP - TEST_STACK_BYTES, 0, TEST_STACK_BYTES);
     memset(&DATA, 0, sizeof(DATA));
+    DATA.stack = STACK_TOP - TEST_STACK_BYTES;
     InitTestBattlers(test);
     TestInitConfigData();
 
@@ -2163,6 +2224,7 @@ void TestRunner_Battle_AfterLastTurn(void)
     STATE->runThen = TRUE;
     STATE->runFinally = STATE->runParameter + 1 == STATE->parameters && STATE->runTrial + 1 >= STATE->trials;
     InvokeTestFunction(test);
+    sProgress.finished = TRUE;
     STATE->runThen = FALSE;
     STATE->runFinally = FALSE;
 }
@@ -2170,7 +2232,9 @@ void TestRunner_Battle_AfterLastTurn(void)
 static void CB2_BattleTest_NextParameter(void)
 {
     TestRunner_CheckMemory();
-    if (++STATE->runParameter >= STATE->parameters)
+    if (!ScratchIntact() || !sProgress.finished)
+        ProtectionError();
+    if (sProgress.index + 1 == max(1, sProgress.declared))
     {
         SetMainCallback2(CB2_TestRunner);
         ClearFlagAfterTest();
@@ -2178,6 +2242,9 @@ static void CB2_BattleTest_NextParameter(void)
     }
     else
     {
+        sProgress.index++;
+        STATE->runParameter++;
+        sProgress.finished = FALSE;
         STATE->trials = 0;
         STATE->didRunRandomly = FALSE;
         BattleTest_Run(gTestRunnerState.test->data);
@@ -2201,6 +2268,8 @@ static void CB2_BattleTest_NextTrial(void)
 
     SetMainCallback2(CB2_BattleTest_NextParameter);
 
+    if (!ScratchIntact())
+        ProtectionError();
     switch (gTestRunnerState.result)
     {
     case TEST_RESULT_FAIL:
@@ -2226,6 +2295,8 @@ static void CB2_BattleTest_NextTrial(void)
     }
     else
     {
+        // Individual negative trials can exit before THEN.
+        sProgress.finished = TRUE;
         if (STATE->rngTag && !STATE->didRunRandomly && STATE->expectedRatio != Q_4_12(0.0) && STATE->expectedRatio != Q_4_12(1.0))
             Test_ExitWithResult(TEST_RESULT_INVALID, SourceLine(0), "%s:%d: PASSES_RANDOMLY specified but no Random* call with that tag executed", gTestRunnerState.test->filename, SourceLine(0));
 
@@ -2239,6 +2310,15 @@ static void CB2_BattleTest_NextTrial(void)
 
 static void BattleTest_TearDown(void *data)
 {
+    // Reporting has already begun. A nonlocal exit here would skip reporting.
+    if (!ScratchIntact() || (gTestRunnerState.result == TEST_RESULT_PASS
+        && (!sProgress.finished || sProgress.index + 1 != max(1, sProgress.declared))))
+    {
+        Test_MgbaPrintf("Battle test scratch corruption or incomplete parameter execution");
+        gTestRunnerState.expectedFailState = NO_EXPECT_FAIL;
+        gTestRunnerState.expectedResult = TEST_RESULT_PASS;
+        gTestRunnerState.result = TEST_RESULT_ERROR;
+    }
     // Free resources that aren't cleaned up when the battle was
     // aborted unexpectedly.
     ClearFlagAfterTest();
@@ -2265,6 +2345,14 @@ static bool32 BattleTest_CheckProgress(void *data)
 
 static bool32 BattleTest_HandleExitWithResult(void *data, enum TestResult result)
 {
+    if (!ScratchIntact())
+    {
+        sProgress.failed = TRUE;
+        gTestRunnerState.expectedFailState = NO_EXPECT_FAIL;
+        gTestRunnerState.expectedResult = TEST_RESULT_PASS;
+        gTestRunnerState.result = TEST_RESULT_ERROR;
+        return FALSE;
+    }
     if (result != TEST_RESULT_ASSUMPTION_FAIL
      && result != TEST_RESULT_INVALID
      && result != TEST_RESULT_ERROR

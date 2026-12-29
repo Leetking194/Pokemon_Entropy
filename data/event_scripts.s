@@ -1067,15 +1067,19 @@ EventScript_WhiteOut::
 
 EventScript_AfterWhiteOutHeal::
 	lockall
-	msgbox gText_FirstShouldRestoreMonsHealth
+	msgbox gText_WhiteOutRestorePokemon
 	call EventScript_PkmnCenterNurse_TakeAndHealPkmn
-	call_if_unset FLAG_DEFEATED_RUSTBORO_GYM, EventScript_AfterWhiteOutHealMsgPreFirstBoss
-	call_if_set FLAG_DEFEATED_RUSTBORO_GYM, EventScript_AfterWhiteOutHealMsg
+	call_if_unset FLAG_DEFEATED_RUSTBORO_GYM, EventScript_WhiteOutPokemonHealed
+	call_if_set FLAG_DEFEATED_RUSTBORO_GYM, EventScript_WhiteOutPokemonHealed
 	applymovement VAR_LAST_TALKED, Movement_PkmnCenterNurse_Bow
 	waitmovement 0
 	fadedefaultbgm
 	releaseall
 	end
+
+EventScript_WhiteOutPokemonHealed:
+	msgbox gText_WhiteOutPokemonHealed
+	return
 
 EventScript_AfterWhiteOutHealMsgPreFirstBoss::
 	msgbox gText_MonsHealedShouldBuyPotions
@@ -1407,6 +1411,13 @@ gText_UnusedNicknameReceivedPokemon::
 gText_PlayerWhitedOut::
 	.string "{PLAYER} is out of usable\n"
 	.string "POKéMON!\p{PLAYER} whited out!$"
+
+gText_WhiteOutRestorePokemon::
+	.string "Let's restore your Pokémon\n"
+	.string "to full health.$"
+
+gText_WhiteOutPokemonHealed::
+	.string "Your Pokémon are fully healed!$"
 
 gText_FirstShouldRestoreMonsHealth::
 	.string "First, you should restore your\n"

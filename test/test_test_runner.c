@@ -300,3 +300,33 @@ SINGLE_BATTLE_TEST("ITEM_POPUP fails when specifying the wrong item")
         }
     }
 }
+
+SINGLE_BATTLE_TEST("ENG-019: Battle stack and ordered results remain separate", u32 completed)
+{
+    volatile u8 frame[2560];
+    u32 marker = 0;
+    PARAMETRIZE { marker = 1; }
+    PARAMETRIZE { marker = 2; }
+    PARAMETRIZE { marker = 3; }
+
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN {}
+    } THEN {
+        for (u32 n = 0; n < sizeof(frame); n++)
+            frame[n] = (u8)(n + marker);
+        EXPECT_EQ(marker, i + 1);
+        EXPECT_EQ(results[i].completed, 0);
+        if (i > 0)
+            EXPECT_EQ(results[i - 1].completed, i);
+        results[i].completed = marker;
+        EXPECT_EQ(frame[0], marker);
+        EXPECT_EQ(frame[sizeof(frame) - 1], marker - 1);
+    } FINALLY {
+        EXPECT_EQ(results[0].completed, 1);
+        EXPECT_EQ(results[1].completed, 2);
+        EXPECT_EQ(results[2].completed, 3);
+    }
+}

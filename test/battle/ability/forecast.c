@@ -1,6 +1,7 @@
 #include "global.h"
 #include "test/battle.h"
 #include "battle_util.h"
+#include "battle_gimmick.h"
 #include "battle_ai_util.h"
 #include "battle_ai_switch.h"
 
@@ -1049,5 +1050,342 @@ SINGLE_BATTLE_TEST("Forecast skips presentation when sun already matches the pri
         EXPECT_EQ(player->types[0], TYPE_FIRE);
         EXPECT_EQ(player->types[1], TYPE_FLYING);
         EXPECT_EQ(GetForecastType(B_WEATHER_FOG, HOLD_EFFECT_NONE), TYPE_NONE);
+    }
+}
+
+static void ExpectForecastHistory(enum BattlerId battler, enum Type first, enum Type second, enum BattleWeather weather)
+{
+    const struct ForecastState *state = &gBattleStruct->forecast[battler];
+    EXPECT_EQ((u32)state->primary, first);
+    EXPECT_EQ((u32)state->secondary, second);
+    EXPECT_EQ((u32)state->weather, weather);
+    EXPECT_EQ((u32)state->applied, weather != BATTLE_WEATHER_NONE);
+}
+
+static void ExpectNoForecastHistory(enum BattlerId battler)
+{
+    ExpectForecastHistory(battler, TYPE_NONE, TYPE_NONE, BATTLE_WEATHER_NONE);
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Forecast follows both Ally Switch occupants through sun, reversal and expiration")
+{
+    enum { RAIN, SUN, REVERSE, EXPIRE } phase;
+    PARAMETRIZE { phase = RAIN; }
+    PARAMETRIZE { phase = SUN; }
+    PARAMETRIZE { phase = REVERSE; }
+    PARAMETRIZE { phase = EXPIRE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        PLAYER(SPECIES_CHARIZARD) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); }
+        TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); }
+        if (phase == SUN)
+            TURN { MOVE(opponentLeft, MOVE_SUNNY_DAY); }
+        if (phase == REVERSE)
+        {
+            TURN {}
+            TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        }
+        if (phase == EXPIRE)
+        {
+            TURN {}
+            TURN {}
+            TURN {}
+        }
+    } THEN {
+        enum BattlerId shark = phase == REVERSE ? 0 : 2;
+        enum BattlerId lizard = phase == REVERSE ? 2 : 0;
+        EXPECT_EQ(GetWeather(), phase == SUN ? B_WEATHER_SUN_NORMAL : phase == EXPIRE ? B_WEATHER_NONE : B_WEATHER_RAIN_NORMAL);
+        EXPECT_EQ(gBattleMons[shark].species, SPECIES_GARCHOMP);
+        EXPECT_EQ(gBattleMons[lizard].species, SPECIES_CHARIZARD);
+        EXPECT_EQ(gBattleMons[shark].types[1], TYPE_GROUND);
+        EXPECT_EQ(gBattleMons[lizard].types[1], TYPE_FLYING);
+        EXPECT_EQ(gBattleStruct->publicTypes[shark].foundation[0], TYPE_DRAGON);
+        EXPECT_EQ(gBattleStruct->publicTypes[lizard].foundation[1], TYPE_FLYING);
+        if (phase == EXPIRE)
+        {
+            EXPECT_EQ(gBattleMons[shark].types[0], TYPE_DRAGON);
+            EXPECT_EQ(gBattleMons[lizard].types[0], TYPE_FIRE);
+            ExpectNoForecastHistory(shark);
+            ExpectNoForecastHistory(lizard);
+        }
+        else
+        {
+            enum BattleWeather weather = phase == SUN ? BATTLE_WEATHER_SUN : BATTLE_WEATHER_RAIN;
+            EXPECT_EQ(gBattleMons[shark].types[0], phase == SUN ? TYPE_FIRE : TYPE_WATER);
+            EXPECT_EQ(gBattleMons[lizard].types[0], phase == SUN ? TYPE_FIRE : TYPE_WATER);
+            ExpectForecastHistory(shark, TYPE_DRAGON, TYPE_GROUND, weather);
+            ExpectForecastHistory(lizard, TYPE_FIRE, TYPE_FLYING, weather);
+            EXPECT_EQ(gBattleStruct->publicTypes[shark].adaptation[0], phase == SUN ? PUBLIC_TYPE_UNKNOWN : TYPE_WATER);
+            EXPECT_EQ(gBattleStruct->publicTypes[shark].adaptation[1], TYPE_GROUND);
+        }
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Ally Switch keeps explicit foundations and relinquished Forecast ownership")
+{
+    bool32 before, change;
+    PARAMETRIZE { before = TRUE; change = FALSE; }
+    PARAMETRIZE { before = FALSE; change = FALSE; }
+    PARAMETRIZE { before = FALSE; change = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_MEW);
+        PLAYER(SPECIES_SNORLAX);
+        OPPONENT(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_MEW);
+    } WHEN {
+        if (before)
+            TURN { MOVE(playerLeft, MOVE_MAGIC_POWDER, target: opponentLeft); }
+        TURN { MOVE(playerRight, MOVE_RAIN_DANCE); }
+        if (!before)
+            TURN { MOVE(playerLeft, MOVE_MAGIC_POWDER, target: opponentLeft); }
+        TURN { MOVE(opponentLeft, MOVE_ALLY_SWITCH); }
+        if (change)
+            TURN { MOVE(playerRight, MOVE_SUNNY_DAY); }
+    } THEN {
+        EXPECT_EQ(opponentLeft->species, SPECIES_MEW);
+        EXPECT_EQ(opponentLeft->types[0], TYPE_PSYCHIC);
+        ExpectNoForecastHistory(1);
+        EXPECT_EQ(opponentRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(opponentRight->types[0], change ? TYPE_FIRE : before ? TYPE_WATER : TYPE_PSYCHIC);
+        EXPECT_EQ(opponentRight->types[1], opponentRight->types[0]);
+        if (before || change)
+            ExpectForecastHistory(3, TYPE_PSYCHIC, TYPE_PSYCHIC, change ? BATTLE_WEATHER_SUN : BATTLE_WEATHER_RAIN);
+        else
+        {
+            EXPECT(!gBattleStruct->forecast[3].applied);
+            EXPECT_EQ((u32)gBattleStruct->forecast[3].weather, BATTLE_WEATHER_RAIN);
+            EXPECT_EQ((u32)gBattleStruct->forecast[3].primary, TYPE_DRAGON);
+            EXPECT_EQ((u32)gBattleStruct->forecast[3].secondary, TYPE_GROUND);
+        }
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 failed Ally Switch leaves Forecast and its public row intact")
+{
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        PLAYER(SPECIES_MEW) { HP(1); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); MOVE(opponentLeft, MOVE_SCRATCH, target: playerRight); }
+        TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); }
+    } SCENE {
+        MESSAGE("Garchomp used Ally Switch!");
+        MESSAGE("But it failed!");
+    } THEN {
+        EXPECT_EQ(playerLeft->types[0], TYPE_WATER);
+        ExpectForecastHistory(0, TYPE_DRAGON, TYPE_GROUND, BATTLE_WEATHER_RAIN);
+        ExpectNoForecastHistory(2);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].adaptation[0], TYPE_WATER);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].flags, 0);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Forecast carries spent secondary types and independent additions through Ally Switch")
+{
+    bool32 fire, expire;
+    PARAMETRIZE { fire = TRUE; expire = FALSE; }
+    PARAMETRIZE { fire = FALSE; expire = FALSE; }
+    PARAMETRIZE { fire = TRUE; expire = TRUE; }
+    PARAMETRIZE { fire = FALSE; expire = TRUE; }
+    GIVEN {
+        PLAYER(fire ? SPECIES_VOLCARONA : SPECIES_GALVANTULA) { Ability(ABILITY_FORECAST); }
+        PLAYER(SPECIES_MEW);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerRight, MOVE_RAIN_DANCE); MOVE(opponentLeft, MOVE_TRICK_OR_TREAT, target: playerLeft); }
+        TURN { MOVE(playerLeft, fire ? MOVE_BURN_UP : MOVE_DOUBLE_SHOCK, target: opponentRight); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        if (expire)
+        {
+            TURN {}
+            TURN {}
+        }
+    } THEN {
+        EXPECT_EQ(playerLeft->species, SPECIES_MEW);
+        ExpectNoForecastHistory(0);
+        EXPECT_EQ(playerRight->types[0], expire ? TYPE_BUG : TYPE_WATER);
+        EXPECT_EQ(playerRight->types[1], TYPE_MYSTERY);
+        EXPECT_EQ(playerRight->types[2], TYPE_GHOST);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].added, TYPE_GHOST);
+        if (expire)
+            ExpectNoForecastHistory(2);
+        else
+            ExpectForecastHistory(2, TYPE_BUG, TYPE_MYSTERY, BATTLE_WEATHER_RAIN);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Ally Switch keeps frozen Forecast with Tera and public weather with the trainer")
+{
+    enum Type tera;
+    PARAMETRIZE { tera = TYPE_FAIRY; }
+    PARAMETRIZE { tera = TYPE_STELLAR; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); TeraType(tera); }
+        PLAYER(SPECIES_MEW);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); }
+        TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_TERA); }
+        TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        TURN { MOVE(opponentLeft, MOVE_SUNNY_DAY); }
+    } THEN {
+        enum Type defense[3];
+        GetBattlerTypes(2, FALSE, defense);
+        EXPECT_EQ(GetWeather(), B_WEATHER_SUN_NORMAL);
+        EXPECT_EQ(playerRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(playerRight->types[0], TYPE_WATER);
+        EXPECT_EQ(playerRight->types[1], TYPE_GROUND);
+        EXPECT_EQ(defense[0], tera == TYPE_STELLAR ? TYPE_WATER : TYPE_FAIRY);
+        ExpectForecastHistory(2, TYPE_DRAGON, TYPE_GROUND, BATTLE_WEATHER_RAIN);
+        ExpectNoForecastHistory(0);
+        EXPECT_EQ((u32)GetBattlerPartyState(2)->teraForecastType, TYPE_WATER);
+        EXPECT_EQ((u32)GetBattlerPartyState(0)->teraForecastType, TYPE_NONE);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].tera, tera);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].tera, TYPE_NONE);
+        EXPECT_EQ(gBattleStruct->publicTeraWeather[B_TRAINER_PLAYER], TYPE_WATER);
+        EXPECT_EQ(gBattleStruct->publicTeraWeather[B_TRAINER_PARTNER], TYPE_NONE);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Ally Switch keeps Forecast when Dynamax starts before or after exchange")
+{
+    bool32 expire, startAfter;
+    PARAMETRIZE { startAfter = FALSE; expire = FALSE; }
+    PARAMETRIZE { startAfter = TRUE; expire = FALSE; }
+    PARAMETRIZE { startAfter = TRUE; expire = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); DynamaxLevel(0); Moves(MOVE_CELEBRATE, MOVE_RAIN_DANCE); }
+        PLAYER(SPECIES_MEW) { Moves(MOVE_CELEBRATE, MOVE_ALLY_SWITCH); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); }
+        // Exercise expiration by activating in the destination slot. A separate
+        // timer defect prevents normal expiration after moving an active Max.
+        if (startAfter)
+        {
+            TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+            TURN { MOVE(playerRight, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+            if (expire)
+            {
+                TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE); MOVE(opponentLeft, MOVE_SUNNY_DAY); }
+                TURN { MOVE(playerLeft, MOVE_CELEBRATE); MOVE(playerRight, MOVE_CELEBRATE); }
+            }
+        }
+        else
+        {
+            TURN { MOVE(playerLeft, MOVE_CELEBRATE, gimmick: GIMMICK_DYNAMAX); }
+            TURN { MOVE(playerRight, MOVE_ALLY_SWITCH); }
+        }
+    } THEN {
+        EXPECT_EQ(playerRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(GetActiveGimmick(2), expire ? GIMMICK_NONE : GIMMICK_DYNAMAX);
+        EXPECT_EQ(playerRight->types[0], expire ? TYPE_FIRE : TYPE_WATER);
+        EXPECT_EQ(playerRight->types[1], TYPE_GROUND);
+        ExpectForecastHistory(2, TYPE_DRAGON, TYPE_GROUND, expire ? BATTLE_WEATHER_SUN : BATTLE_WEATHER_RAIN);
+        ExpectNoForecastHistory(0);
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 Forecast retires after Ally Switch on withdrawal or fainting and starts fresh on return")
+{
+    bool32 faint, returnToBattle;
+    PARAMETRIZE { faint = TRUE; returnToBattle = FALSE; }
+    PARAMETRIZE { faint = FALSE; returnToBattle = FALSE; }
+    PARAMETRIZE { faint = FALSE; returnToBattle = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); HP(1); }
+        PLAYER(SPECIES_MEW);
+        PLAYER(SPECIES_SNORLAX);
+        PLAYER(SPECIES_PIKACHU);
+        OPPONENT(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); }
+        OPPONENT(SPECIES_PSYDUCK) { Ability(ABILITY_DAMP); }
+    } WHEN {
+        TURN { MOVE(opponentLeft, MOVE_SOAK, target: playerLeft); }
+        TURN { MOVE(playerLeft, MOVE_SUNNY_DAY); }
+        TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); }
+        if (faint)
+            TURN { MOVE(opponentLeft, MOVE_SCRATCH, target: playerRight); SEND_OUT(playerRight, 2); }
+        else
+            TURN {
+                SWITCH(playerRight, 2);
+                if (returnToBattle)
+                    SWITCH(playerLeft, 3);
+            }
+        if (returnToBattle)
+            TURN { SWITCH(playerRight, 0); }
+    } THEN {
+        ExpectNoForecastHistory(0);
+        EXPECT_EQ(playerRight->species, returnToBattle ? SPECIES_GARCHOMP : SPECIES_SNORLAX);
+        if (returnToBattle)
+        {
+            EXPECT_EQ(playerRight->types[0], TYPE_FIRE);
+            EXPECT_EQ(playerRight->types[1], TYPE_GROUND);
+            ExpectForecastHistory(2, TYPE_DRAGON, TYPE_GROUND, BATTLE_WEATHER_SUN);
+        }
+        else
+        {
+            EXPECT_EQ(playerRight->types[0], TYPE_NORMAL);
+            ExpectNoForecastHistory(2);
+        }
+    }
+}
+
+DOUBLE_BATTLE_TEST("ENG-017 native Castform changes form alongside universal Forecast after Ally Switch")
+{
+    GIVEN {
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        PLAYER(SPECIES_CASTFORM) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_SNORLAX);
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); }
+        TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); }
+        TURN { MOVE(opponentLeft, MOVE_SUNNY_DAY); }
+    } THEN {
+        EXPECT_EQ(playerLeft->species, SPECIES_CASTFORM_SUNNY);
+        EXPECT_EQ(playerLeft->types[0], TYPE_FIRE);
+        ExpectNoForecastHistory(0);
+        EXPECT_EQ(playerRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(playerRight->types[0], TYPE_FIRE);
+        EXPECT_EQ(playerRight->types[1], TYPE_GROUND);
+        ExpectForecastHistory(2, TYPE_DRAGON, TYPE_GROUND, BATTLE_WEATHER_SUN);
+    }
+}
+
+AI_DOUBLE_BATTLE_TEST("ENG-017 Forecast and public rows follow Ally Switch in both Battle Scene settings")
+{
+    bool32 sceneOff;
+    PARAMETRIZE { sceneOff = FALSE; }
+    PARAMETRIZE { sceneOff = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = sceneOff;
+        PLAYER(SPECIES_GARCHOMP) { Ability(ABILITY_FORECAST); }
+        PLAYER(SPECIES_CHARIZARD) { Ability(ABILITY_FORECAST); }
+        OPPONENT(SPECIES_WOBBUFFET) { Moves(MOVE_CELEBRATE); }
+        OPPONENT(SPECIES_SNORLAX) { Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_RAIN_DANCE); MOVE(playerRight, MOVE_CELEBRATE); }
+        TURN { MOVE(playerLeft, MOVE_ALLY_SWITCH); MOVE(playerRight, MOVE_CELEBRATE); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), sceneOff);
+        EXPECT_EQ(playerLeft->species, SPECIES_CHARIZARD);
+        EXPECT_EQ(playerRight->species, SPECIES_GARCHOMP);
+        EXPECT_EQ(playerLeft->types[1], TYPE_FLYING);
+        EXPECT_EQ(playerRight->types[1], TYPE_GROUND);
+        ExpectForecastHistory(0, TYPE_FIRE, TYPE_FLYING, BATTLE_WEATHER_RAIN);
+        ExpectForecastHistory(2, TYPE_DRAGON, TYPE_GROUND, BATTLE_WEATHER_RAIN);
+        EXPECT_EQ(gBattleStruct->publicTypes[0].adaptation[1], TYPE_FLYING);
+        EXPECT_EQ(gBattleStruct->publicTypes[2].adaptation[1], TYPE_GROUND);
     }
 }

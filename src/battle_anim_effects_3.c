@@ -1,6 +1,7 @@
 #include "global.h"
 #include "malloc.h"
 #include "battle.h"
+#include "battle_scripts.h"
 #include "battle_anim.h"
 #include "bg.h"
 #include "contest.h"
@@ -2327,6 +2328,30 @@ void AnimTask_SwallowDeformMon(u8 taskId)
     }
 }
 
+// Only commit the species selected by this animation once its swap is
+// presented. Rebuilding graphics or loading a doll never reaches this point.
+static void PublishSpeciesSwap(u8 taskId, enum SpeciesGfxChange cause)
+{
+    enum BattlerId battler = gBattleAnimAttacker;
+    if (IsContest() || gBattleStruct->illusion[battler].state != ILLUSION_OFF)
+        return;
+
+    enum Species species = gTasks[taskId].data[12];
+    // PlayAnimation holds the script at its wait until the controller finishes.
+    // Ordinary Max expiry and Tera tint reuse form graphics without a reset.
+    bool32 maxEnd = gBattlescriptCurrInstr == BattleScript_MaxEndWait
+                 || gBattlescriptCurrInstr == BattleScript_MaxEndRetWait;
+    enum Species previous = gBattleStruct->publicSpecies[battler];
+    if ((cause == SPECIES_GFX_CHANGE_FORM_CHANGE || cause == SPECIES_GFX_CHANGE_FORM_CHANGE_INSTANT)
+     && gBattlescriptCurrInstr != BattleScript_TeraActivateWait
+     && (!maxEnd || (previous < NUM_SPECIES && gSpeciesInfo[previous].isGigantamax)))
+        PublishNativeForm(battler, species);
+    else if (cause == SPECIES_GFX_CHANGE_ILLUSION_OFF)
+        PublishIllusionReveal(battler, species);
+    else
+        PublishBattlerSpecies(battler, species);
+}
+
 void AnimTask_HideSwapSprite(u8 taskId)
 {
     int i, j;
@@ -2346,7 +2371,7 @@ void AnimTask_HideSwapSprite(u8 taskId)
         gTasks[taskId].data[0]++;
         break;
     case 1:
-        HandleSpeciesGfxDataChange(gBattleAnimAttacker, gBattleAnimTarget, SPECIES_GFX_CHANGE_FORM_CHANGE);
+        gTasks[taskId].data[12] = HandleSpeciesGfxDataChange(gBattleAnimAttacker, gBattleAnimTarget, SPECIES_GFX_CHANGE_FORM_CHANGE);
         GetBgDataForTransform(&animBg, gBattleAnimAttacker);
 
         if (IsContest())
@@ -2394,6 +2419,7 @@ void AnimTask_HideSwapSprite(u8 taskId)
         break;
     case 2:
         gSprites[spriteId].x = gTasks[taskId].data[11]; // restores battler position
+        PublishSpeciesSwap(taskId, SPECIES_GFX_CHANGE_FORM_CHANGE);
 
         DestroyAnimVisualTask(taskId);
         break;
@@ -2466,7 +2492,7 @@ void AnimTask_TransformMon(u8 taskId)
         }
         break;
     case 2:
-        HandleSpeciesGfxDataChange(gBattleAnimAttacker, gBattleAnimTarget, gTasks[taskId].data[10]);
+        gTasks[taskId].data[12] = HandleSpeciesGfxDataChange(gBattleAnimAttacker, gBattleAnimTarget, gTasks[taskId].data[10]);
         GetBgDataForTransform(&animBg, gBattleAnimAttacker);
 
         if (IsContest())
@@ -2512,6 +2538,7 @@ void AnimTask_TransformMon(u8 taskId)
 
         if (gTasks[taskId].data[10] == SPECIES_GFX_CHANGE_FORM_CHANGE_INSTANT)
         {
+            PublishSpeciesSwap(taskId, gTasks[taskId].data[10]);
             // Skip mosaic animation
             DestroyAnimVisualTask(taskId);
             break;
@@ -2546,6 +2573,7 @@ void AnimTask_TransformMon(u8 taskId)
             }
         }
 
+        PublishSpeciesSwap(taskId, gTasks[taskId].data[10]);
         DestroyAnimVisualTask(taskId);
         break;
     }

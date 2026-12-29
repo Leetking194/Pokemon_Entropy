@@ -2041,16 +2041,21 @@ void StartSendOutAnim(enum BattlerId battler, bool32 dontClearTransform, bool32 
 
     ClearTemporarySpeciesSpriteData(battler, dontClearTransform, dontClearSubstituteBit);
     gBattlerPartyIndexes[battler] = (enum PartySlot)gBattleResources->bufferA[battler][1];
-    species = GetBattlerVisualSpecies(battler);
+    // Max repeats the release without changing occupants. Genuine G-Max
+    // still prepares a new face before publication.
+    bool32 restore = dontClearTransform && (gBattleStruct->illusion[battler].state == ILLUSION_ON
+                                        || !gSpeciesInfo[gBattleMons[battler].species].isGigantamax);
+    species = restore ? GetBattlerReshowSpecies(battler, mon) : GetBattlerVisualSpecies(battler);
     gBattleControllerData[battler] = CreateInvisibleSpriteWithCallback(SpriteCB_WaitForBattlerBallReleaseAnim);
-    // Load sprite for opponent only, player sprite is expected to be already loaded.
-    if (!IsOnPlayerSide(battler))
+    if (restore)
+        RestoreBattlerSpriteGfx(battler);
+    else if (!IsOnPlayerSide(battler) || dontClearTransform)
         BattleLoadMonSpriteGfx(mon, battler);
     SetMultiuseSpriteTemplateToPokemon(species, GetBattlerPosition(battler));
 
     gBattlerSpriteIds[battler] = CreateSprite(&gMultiuseSpriteTemplate,
                                         GetBattlerSpriteCoord(battler, BATTLER_COORD_X_2),
-                                        GetBattlerSpriteDefault_Y(battler),
+                                        restore ? GetBattlerSpriteFinal_Y(battler, species, FALSE) : GetBattlerSpriteDefault_Y(battler),
                                         GetBattlerSpriteSubpriority(battler));
 
     gSprites[gBattlerSpriteIds[battler]].data[0] = battler;
@@ -2062,6 +2067,12 @@ void StartSendOutAnim(enum BattlerId battler, bool32 dontClearTransform, bool32 
 
     gSprites[gBattleControllerData[battler]].data[1] = gBattlerSpriteIds[battler];
     gSprites[gBattleControllerData[battler]].data[2] = battler;
+    // Dynamax reuses send-out for the same occupant. Only a real G-Max
+    // presentation can replace its established appearance on this path.
+    if (dontClearTransform && (gBattleStruct->illusion[battler].state == ILLUSION_ON
+                               || !gSpeciesInfo[species].isGigantamax))
+        species = SPECIES_NONE;
+    gSprites[gBattleControllerData[battler]].data[3] = species;
     gSprites[gBattleControllerData[battler]].data[0] = DoPokeballSendOutAnimation(battler, 0, sendoutType);
 }
 
@@ -2156,7 +2167,10 @@ static void Controller_DoMoveAnimation(enum BattlerId battler)
             u8 multihit = gBattleResources->bufferA[battler][11];
 
             SetBattlerSpriteAffineMode(ST_OAM_AFFINE_NORMAL);
-            if (gBattleSpritesDataPtr->battlerData[battler].behindSubstitute && multihit < 2)
+            // A committed Ally Switch already rebuilt both occupants. This
+            // controller still addresses the user's original position.
+            if (gBattleSpritesDataPtr->battlerData[battler].behindSubstitute && multihit < 2
+             && (move != MOVE_ALLY_SWITCH || gBattleSpritesDataPtr->battlerData[battler].flag_x8))
             {
                 InitAndLaunchSpecialAnimation(battler, battler, battler, B_ANIM_MON_TO_SUBSTITUTE);
                 gBattleSpritesDataPtr->battlerData[battler].flag_x8 = 0;
@@ -2400,6 +2414,10 @@ void BtlController_HandleLoadMonSprite(enum BattlerId battler)
     if (!HasAnyBattleFlags(BATTLE_TYPE_GHOST))
         SetBattlerShadowSpriteCallback(battler, species);
 
+    // Keep the wild introduction choice in the consumed LOADMONSPRITE
+    // command's two padding bytes until the slide reaches the field.
+    gBattleResources->bufferA[battler][2] = species;
+    gBattleResources->bufferA[battler][3] = species >> 8;
     if (BattlerIsOpponent(battler))
         gBattlerControllerFuncs[battler] = TryShinyAnimAfterMonAnim;
     else
@@ -2423,7 +2441,7 @@ void BtlController_HandleSwitchInAnim(enum BattlerId battler)
     if (isPlayerSide)
         ClearTemporarySpeciesSpriteData(battler, gBattleResources->bufferA[battler][2], gBattleResources->bufferA[battler][3]);
     gBattlerPartyIndexes[battler] = (enum PartySlot)gBattleResources->bufferA[battler][1];
-    if (isPlayerSide)
+    if (isPlayerSide && !gBattleResources->bufferA[battler][2])
         BattleLoadMonSpriteGfx(GetBattlerMon(battler), battler);
     StartSendOutAnim(battler, gBattleResources->bufferA[battler][2], gBattleResources->bufferA[battler][3], FALSE);
     gBattlerControllerFuncs[battler] = BtlController_HandleSwitchInTryShinyAnim;
@@ -3135,6 +3153,7 @@ void TryShinyAnimAfterMonAnim(enum BattlerId battler)
 
         if (gBattleSpritesDataPtr->healthBoxesData[battler].finishedShinyMonAnim)
         {
+            PublishBattlerIntroduction(battler, T1_READ_16(&gBattleResources->bufferA[battler][2]));
             gBattleSpritesDataPtr->healthBoxesData[battler].triedShinyMonAnim = FALSE;
             gBattleSpritesDataPtr->healthBoxesData[battler].finishedShinyMonAnim = FALSE;
             FreeShinyStars();

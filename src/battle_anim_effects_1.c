@@ -6606,7 +6606,12 @@ static inline void SwapStructData(void *s1, void *s2, void *data, u32 size)
 static void ReloadBattlerSprites(enum BattlerId battler, struct Pokemon *party)
 {
     struct Pokemon *mon = &party[gBattlerPartyIndexes[battler]];
-    BattleLoadMonSpriteGfx(mon, battler);
+    struct BattleSpriteInfo *info = &gBattleSpritesDataPtr->battlerData[battler];
+    // Ally Switch destroyed both sprites. End temporary exposure here,
+    // using the moved occupant's doll even if its creation animation was skipped.
+    info->behindSubstitute = gBattleMons[battler].volatiles.substitute && gBattleMons[battler].volatiles.substituteHP;
+    info->flag_x8 = FALSE;
+    BattleLoadSubstituteOrMonSpriteGfx(battler, !info->behindSubstitute);
     CreateBattlerSprite(battler);
     UpdateHealthboxAttribute(gHealthboxSpriteIds[battler], mon, HEALTHBOX_ALL);
     // If battler has an indicator for a gimmick, hide the sprite until the move animation finishes.
@@ -6714,6 +6719,8 @@ static void AnimTask_AllySwitchDataSwap(u8 taskId)
     }
 
     SwapStructData(&gBattleMons[battlerAtk], &gBattleMons[battlerPartner], data, sizeof(struct BattlePokemon));
+    SwapStructData(&gBattleStruct->forecast[battlerAtk], &gBattleStruct->forecast[battlerPartner], data, sizeof(struct ForecastState));
+    SWAP(gBattleStruct->dynamax.dynamaxTurns[battlerAtk], gBattleStruct->dynamax.dynamaxTurns[battlerPartner], temp);
     SwapStructData(&gSpecialStatuses[battlerAtk], &gSpecialStatuses[battlerPartner], data, sizeof(struct SpecialStatus));
     SwapStructData(&gProtectStructs[battlerAtk], &gProtectStructs[battlerPartner], data, sizeof(struct ProtectStruct));
     SwapStructData(&gBattleSpritesDataPtr->battlerData[battlerAtk], &gBattleSpritesDataPtr->battlerData[battlerPartner], data, sizeof(struct BattleSpriteInfo));
@@ -6725,6 +6732,7 @@ static void AnimTask_AllySwitchDataSwap(u8 taskId)
     SWAP(gBattleStruct->battlerState[battlerAtk].storedLunarDance, gBattleStruct->battlerState[battlerPartner].storedLunarDance, temp);
 
     SWAP(gBattleSpritesDataPtr->battlerData[battlerAtk].invisible, gBattleSpritesDataPtr->battlerData[battlerPartner].invisible, temp);
+    ExchangeBattlerPresentations(battlerAtk, battlerPartner);
     SWAP(gTransformedPersonalities[battlerAtk], gTransformedPersonalities[battlerPartner], temp);
     SWAP(gTransformedShininess[battlerAtk], gTransformedShininess[battlerPartner], temp);
 

@@ -1044,6 +1044,7 @@ static bool32 HandleEndTurnRoost(struct BattleCalcValues *cv, enum BattlerId bat
 
     if (gBattleMons[battler].volatiles.roostActive)
         gBattleMons[battler].volatiles.roostActive = FALSE;
+    ExpirePublicRoost(battler);
 
     return effect;
 }

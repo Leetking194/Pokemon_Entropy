@@ -44,6 +44,7 @@ void HideGimmickTriggerSprite(void);
 void DestroyGimmickTriggerSprite(void);
 
 void LoadIndicatorSpritesGfx(void);
+void PublishReturningTeraIndicator(enum BattlerId battler);
 const u32 *GetIndicatorSpriteSrc(enum BattlerId battler);
 const u32 *GetTeraIndicatorSpriteSrc(enum Type type);
 u32 GetIndicatorPalTag(enum BattlerId battler);

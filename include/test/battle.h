@@ -557,9 +557,6 @@
 #include "constants/songs.h"
 #include "test/test.h"
 
-// NOTE: If the stack is too small the test runner will probably crash
-// or loop.
-#define BATTLE_TEST_STACK_SIZE 2048 // Allow nested switch scoring and damage calculations in THEN.
 #define MAX_TURNS 16
 #define MAX_QUEUED_EVENTS 30
 #define MAX_EXPECTED_ACTIONS 10
@@ -788,7 +785,7 @@ struct TestFormAbility
 
 struct BattleTestData
 {
-    u8 stack[BATTLE_TEST_STACK_SIZE];
+    u8 *stack; // Base for TEST probes only. The runner uses fixed scratch bounds.
     u8 partySizes[MAX_BATTLE_TRAINERS];
     u8 explicitMoves[MAX_BATTLE_TRAINERS];
     bool8 hasExplicitSpeeds;
@@ -848,7 +845,7 @@ struct BattleTestRunnerState
 {
     u8 battlersCount;
     bool8 forceMoveAnim;
-    u16 parametersCount; // Valid only in BattleTest_Setup.
+    u32 parametersCount; // Count wide, reject excess before narrowing to u16.
     u16 parameters;
     u16 runParameter;
     u16 rngTag;
@@ -1005,7 +1002,7 @@ bool32 IsAITest(void);
 
 #undef PARAMETRIZE // Override test/test.h's implementation.
 
-#define PARAMETRIZE if (gBattleTestRunnerState->parametersCount++ == i)
+#define PARAMETRIZE if (gBattleTestRunnerState->parametersCount++ == (u16)i)
 
 /* Randomly */
 

@@ -12,6 +12,8 @@ bool8 TryHandleLaunchBattleTableAnimation(u8 activeBattlerId, u8 attacker, u8 ta
 void InitAndLaunchSpecialAnimation(enum BattlerId activeBattlerId, enum BattlerId attacker, enum BattlerId target, u8 tableId);
 bool8 IsBattleSEPlaying(enum BattlerId battler);
 void BattleLoadMonSpriteGfx(struct Pokemon *mon, enum BattlerId battler);
+void RestoreBattlerSpriteGfx(enum BattlerId battler);
+enum Species GetBattlerReshowSpecies(enum BattlerId battler, const struct Pokemon *mon);
 void DecompressGhostFrontPic(enum BattlerId battler);
 void BattleGfxSfxDummy2(enum Species species);
 void DecompressTrainerFrontPic(enum TrainerPicID trainerPicId, enum BattlerId battler);
@@ -22,7 +24,8 @@ bool8 BattleInitAllSprites(u8 *state1, u8 *battler);
 void ClearSpritesHealthboxAnimData(void);
 void CopyAllBattleSpritesInvisibilities(void);
 void CopyBattleSpriteInvisibility(enum BattlerId battler);
-void HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battlerDef, u8 changeType);
+void PublishBattlerSpecies(enum BattlerId battler, enum Species species);
+enum Species HandleSpeciesGfxDataChange(enum BattlerId battlerAtk, enum BattlerId battlerDef, u8 changeType);
 void BattleLoadSubstituteOrMonSpriteGfx(enum BattlerId battler, bool8 loadMonSprite);
 void LoadBattleMonGfxAndAnimate(enum BattlerId battler, bool8 loadMonSprite, u8 spriteId);
 void TrySetBehindSubstituteSpriteBit(enum BattlerId battler, enum Move move);

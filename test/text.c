@@ -1,6 +1,10 @@
 #include "global.h"
+#include "constants/map_event_ids.h"
+#include "constants/script_commands.h"
+#include "constants/opponents.h"
 #include "test/test.h"
 #include "battle.h"
+#include "battle_info.h"
 #include "battle_main.h"
 #include "battle_message.h"
 #include "battle_setup.h"
@@ -15,10 +19,46 @@
 #include "constants/abilities.h"
 #include "constants/battle.h"
 #include "constants/battle_string_ids.h"
+#include "constants/characters.h"
 #include "constants/items.h"
 #include "constants/moves.h"
 #include "../src/data/map_group_count.h"
 #include "test/overworld_script.h"
+
+TEST("Battle Info level text fits its buffer and includes the level symbol in its width")
+{
+    static const struct
+    {
+        u16 level;
+        u8 digits[3];
+        u8 count;
+    } cases[] =
+    {
+        {1,   {CHAR_1},                 1},
+        {10,  {CHAR_1, CHAR_0},         2},
+        {100, {CHAR_1, CHAR_0, CHAR_0}, 3},
+        {999, {CHAR_9, CHAR_9, CHAR_9}, 3},
+    };
+
+    for (u32 i = 0; i < ARRAY_COUNT(cases); i++)
+    {
+        u8 guarded[BATTLE_INFO_LEVEL_TEXT_SIZE + 2];
+        u8 *text = guarded + 1;
+        u32 length = 2 + cases[i].count;
+        memset(guarded, 0x55, sizeof(guarded));
+        FormatBattleInfoLevel(text, cases[i].level);
+
+        EXPECT_EQ(guarded[0], 0x55);
+        EXPECT_EQ(guarded[sizeof(guarded) - 1], 0x55);
+        EXPECT_EQ(text[0], CHAR_EXTRA_SYMBOL);
+        EXPECT_EQ(text[1], CHAR_LV_2);
+        for (u32 j = 0; j < cases[i].count; j++)
+            EXPECT_EQ(text[2 + j], cases[i].digits[j]);
+        EXPECT_EQ(text[length], EOS);
+        EXPECT_EQ(StringLength(text), length);
+        EXPECT_EQ(GetStringWidth(FONT_SMALL, text, 0), 8 + 5 * cases[i].count);
+    }
+}
 
 TEST("Move names fit on Pokemon Summary Screen")
 {
@@ -580,19 +620,33 @@ TEST("Map names fit in popup")
     ASSUME(OW_POPUP_GENERATION == GEN_3);
     const u32 fontId = FONT_NARROWER;
     u32 widthPx = 80;
-    s8 mapGroup = 0;
-    s8 mapNum = 0;
+    extern const struct MapHeader *const *const gMapGroups[];
+    const struct MapHeader *selected = NULL;
     u8 mapName[MAP_POPUP_STRING_BUFFER_LENGTH - MAP_POPUP_PREFIX_BUFFER_LENGTH];
-    for (u32 i = 0; MAP_GROUP_COUNT[i] != 0; i++)
+    // mapjson packs enabled headers by group immediately before gMapGroups.
+    // Declared counts include excluded maps and a final sentinel.
+    const u32 groups = ARRAY_COUNT(MAP_GROUP_COUNT) - 1;
+    for (u32 i = 0; i < groups; i++)
     {
-        for (u32 j = 0; j < MAP_GROUP_COUNT[i]; j++)
+        const struct MapHeader *const *group = gMapGroups[i];
+        if (group == NULL)
+            continue;
+
+        u32 next = i + 1;
+        while (next < groups && gMapGroups[next] == NULL)
+            next++;
+        u32 end = next < groups ? (u32)gMapGroups[next] : (u32)gMapGroups;
+        u32 count = (end - (u32)group) / sizeof(*group);
+        EXPECT_LE(count, MAP_GROUP_COUNT[i]);
+        for (u32 j = 0; j < count; j++)
         {
-            const struct MapHeader *mapHeader = Overworld_GetMapHeaderByGroupAndId(i, j);
-            if (mapHeader->showMapName)
-                PARAMETRIZE_LABEL("%S", GetPopUpMapName(mapName, mapHeader)) { mapGroup = i; mapNum = j;}
+            const struct MapHeader *mapHeader = group[j];
+            if (mapHeader != NULL && mapHeader->showMapName)
+                PARAMETRIZE_LABEL("%d/%d %S", i, j, GetPopUpMapName(mapName, mapHeader)) { selected = mapHeader; }
         }
     }
-    EXPECT_LE(GetStringWidth(fontId, GetPopUpMapName(mapName, Overworld_GetMapHeaderByGroupAndId(mapGroup, mapNum)), 0), widthPx);
+    EXPECT(selected != NULL);
+    EXPECT_LE(GetStringWidth(fontId, GetPopUpMapName(mapName, selected), 0), widthPx);
 }
 
 extern u16 sBattlerAbilities[MAX_BATTLERS_COUNT];
@@ -854,3 +908,29 @@ TEST("Battle strings fit on the battle message window")
     Free(battleString);
 }
 //*/
+
+TEST("QOL-002 automatic whiteout messages use the approved wording and fit the dialogue window")
+{
+    extern const u8 gText_WhiteOutRestorePokemon[];
+    extern const u8 gText_WhiteOutPokemonHealed[];
+    const u32 widthPx = 27 * 8; // Standard field message window in menu.c
+
+    EXPECT_EQ(StringCompare(gText_WhiteOutRestorePokemon, COMPOUND_STRING("Let's restore your Pokémon\nto full health.")), 0);
+    EXPECT_EQ(StringCompare(gText_WhiteOutPokemonHealed, COMPOUND_STRING("Your Pokémon are fully healed!")), 0);
+    EXPECT_LE(GetStringWidth(FONT_NORMAL, gText_WhiteOutRestorePokemon, 0), widthPx);
+    EXPECT_LE(GetStringWidth(FONT_NORMAL, gText_WhiteOutPokemonHealed, 0), widthPx);
+}
+
+TEST("QA2 ENG-025 both Woods approaches bind trainer reveal to the Aqua grunt")
+{
+    extern const u8 PetalburgWoods_GruntBattleLeft[];
+    extern const u8 PetalburgWoods_GruntBattleRight[];
+    const u8 *entries[] = { PetalburgWoods_GruntBattleLeft, PetalburgWoods_GruntBattleRight };
+    for (u32 i = 0; i < ARRAY_COUNT(entries); i++)
+    {
+        const u8 *cmd = entries[i];
+        EXPECT_EQ(cmd[0], SCR_OP_TRAINERBATTLE);
+        EXPECT_EQ(cmd[2], LOCALID_PETALBURG_WOODS_GRUNT);
+        EXPECT_EQ(cmd[3] | (cmd[4] << 8), TRAINER_GRUNT_PETALBURG_WOODS);
+    }
+}
