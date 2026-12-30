@@ -7,6 +7,41 @@
 #include "constants/hold_effects.h"
 #include "constants/battle_stat_change.h"
 
+enum Stance
+{
+    STANCE_SHIELD,
+    STANCE_BLADE,
+    STANCE_UNCHANGED,
+    STANCE_PENDING_NATIVE_RESET,
+};
+
+enum PublicStance
+{
+    PUBLIC_STANCE_UNKNOWN,
+    PUBLIC_STANCE_SHIELD,
+    PUBLIC_STANCE_BLADE,
+};
+
+enum StanceProjection
+{
+    STANCE_CURRENT_HOLDER,
+    STANCE_SWITCH_IN,
+    STANCE_ACQUISITION,
+};
+
+struct StanceStats
+{
+    u16 attack, defense, spAttack, spDefense;
+};
+
+enum Stance CurrentStance(enum BattlerId battler);
+bool32 ProjectStance(enum BattlerId battler, enum Stance stance, enum StanceProjection context, struct StanceStats *stats);
+enum Stance GetMoveStance(enum Move move);
+u32 CalculateStanceStat(struct Pokemon *mon, enum Species species, enum Stat stat, enum Stance stance);
+bool32 TryVirtualStanceChange(enum BattlerId battler, enum Stance stance);
+void CopyStanceSnapshot(enum BattlerId user, enum BattlerId donor);
+bool32 TryCopiedNativeStance(enum BattlerId battler, enum Stance stance);
+
 struct DamageContext
 {
     enum BattlerId battlerAtk:3;

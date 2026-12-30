@@ -6101,6 +6101,7 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
                 || ctx.moves[3] == formChanges[i].param1)
                 targetSpecies = formChanges[i].targetSpecies;
             break;
+        case FORM_CHANGE_STANCE_ACQUIRED:
         case FORM_CHANGE_BATTLE_SWITCH_OUT:
             if (formChanges[i].param1 == ctx.ability || formChanges[i].param1 == ABILITY_NONE)
                 targetSpecies = formChanges[i].targetSpecies;
@@ -6192,13 +6193,21 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
                 targetSpecies = formChanges[i].targetSpecies;
             break;
         case FORM_CHANGE_BATTLE_BEFORE_MOVE:
+            if (formChanges[i].param2 == ABILITY_STANCE_CHANGE && B_STANCE_CHANGE_FAIL >= GEN_7)
+            {
+                if (ctx.ability == ABILITY_STANCE_CHANGE && GetMoveStance(gCurrentMove) == STANCE_SHIELD)
+                    targetSpecies = formChanges[i].targetSpecies;
+                break;
+            }
+            [[fallthrough]];
         case FORM_CHANGE_BATTLE_AFTER_MOVE:
             if (formChanges[i].param1 == gCurrentMove
                 && (formChanges[i].param2 == ABILITY_NONE || formChanges[i].param2 == ctx.ability))
                 targetSpecies = formChanges[i].targetSpecies;
             break;
         case FORM_CHANGE_BATTLE_BEFORE_MOVE_CATEGORY:
-            if (formChanges[i].param1 == GetBattleMoveCategory(gCurrentMove)
+            if (formChanges[i].param1 == (formChanges[i].param2 == ABILITY_STANCE_CHANGE
+                ? GetMoveCategory(gCurrentMove) : GetBattleMoveCategory(gCurrentMove))
                 && (formChanges[i].param2 == ABILITY_NONE || formChanges[i].param2 == ctx.ability))
                 targetSpecies = formChanges[i].targetSpecies;
             break;

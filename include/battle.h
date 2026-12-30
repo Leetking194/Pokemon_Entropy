@@ -616,6 +616,17 @@ struct ForecastState
 };
 
 // Cleared at the beginning of the battle. Fields need to be cleared when needed manually otherwise.
+struct StanceSnapshot
+{
+    u16 stats[2][4]; // Attack, Defense, Sp. Attack, Sp. Defense
+    bool8 valid;
+    bool8 trick:1;
+    bool8 splitAttack:1;
+    bool8 splitDefense:1;
+    bool8 powerSplit:1;
+    bool8 guardSplit:1;
+};
+
 struct BattleStruct
 {
     struct BattlerState battlerState[MAX_BATTLERS_COUNT];
@@ -794,6 +805,10 @@ struct BattleStruct
     enum Species publicSpecies[MAX_BATTLERS_COUNT];
     struct PublicTypeRecord publicTypes[MAX_BATTLERS_COUNT];
     u8 publicTeraWeather[MAX_BATTLE_TRAINERS];
+    // Native stance lives in species. Zero is the default on entry.
+    u8 stance[MAX_BATTLERS_COUNT];
+    struct StanceSnapshot stanceSnapshot[MAX_BATTLERS_COUNT];
+    u8 publicStance[MAX_BATTLERS_COUNT];
 };
 
 struct AiBattleData

@@ -98,13 +98,11 @@ SINGLE_BATTLE_TEST("Transform fails on target behind substitute in Gen5+")
     }
 }
 
-SINGLE_BATTLE_TEST("Transformed Pokemon cannot change forms in Gen5+")
+SINGLE_BATTLE_TEST("Transformed Aegislash changes stance independently of the general form restriction")
 {
     u32 genConfig;
-    bool32 expectFormChange;
-
-    PARAMETRIZE { genConfig = GEN_4; expectFormChange = TRUE; }
-    PARAMETRIZE { genConfig = GEN_5; expectFormChange = FALSE; }
+    PARAMETRIZE { genConfig = GEN_4; }
+    PARAMETRIZE { genConfig = GEN_5; }
 
     GIVEN {
         WITH_CONFIG(B_TRANSFORM_FORM_CHANGES, genConfig);
@@ -114,20 +112,11 @@ SINGLE_BATTLE_TEST("Transformed Pokemon cannot change forms in Gen5+")
         TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, MOVE_TRANSFORM); }
         TURN { MOVE(player, MOVE_CELEBRATE); MOVE(opponent, MOVE_TACKLE); }
     } SCENE {
-        if (expectFormChange) {
-            ABILITY_POPUP(opponent, ABILITY_STANCE_CHANGE);
-            ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, opponent);
-        } else {
-            NONE_OF {
-                ABILITY_POPUP(opponent, ABILITY_STANCE_CHANGE);
-                ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, opponent);
-            }
-        }
+        ABILITY_POPUP(opponent, ABILITY_STANCE_CHANGE);
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE, opponent);
     } THEN {
-        if (expectFormChange)
-            EXPECT_EQ(opponent->species, SPECIES_AEGISLASH_BLADE);
-        else
-            EXPECT_EQ(opponent->species, SPECIES_AEGISLASH);
+        EXPECT_EQ(opponent->species, SPECIES_AEGISLASH_BLADE);
+        EXPECT_EQ(GetMonData(GetBattlerMon(1), MON_DATA_SPECIES), SPECIES_DITTO);
     }
 }
 

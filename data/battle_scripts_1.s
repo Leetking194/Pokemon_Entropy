@@ -2665,6 +2665,15 @@ BattleScript_UltraBurst::
 	effectsafterformchange
 	end3
 
+BattleScript_CopiedNativeStance::
+	call BattleScript_AbilityPopUpScripting
+	flushtextbox
+	playanimation BS_SCRIPTING, B_ANIM_FORM_CHANGE
+	waitanimation
+	sethword sABILITY_OVERWRITE, 0
+	handleformchange BS_SCRIPTING, 3
+	return
+
 BattleScript_BattlerFormChange::
 	pause 5
 	call BattleScript_AbilityPopUpScripting
@@ -2688,6 +2697,18 @@ BattleScript_ZenMode::
 	waitanimation
 	handleformchange BS_SCRIPTING, 1
 	goto BattleScript_HpModeMessage
+
+BattleScript_BladeStance::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_BLADESTANCE
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
+BattleScript_ShieldStance::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_SHIELDSTANCE
+	waitmessage B_WAIT_TIME_SHORT
+	return
 
 BattleScript_VirtualMode::
 	flushtextbox

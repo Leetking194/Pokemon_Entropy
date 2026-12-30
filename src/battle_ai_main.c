@@ -1,4 +1,5 @@
 #include "global.h"
+#include "battle_util.h"
 #include "main.h"
 #include "malloc.h"
 #include "battle.h"
@@ -5119,15 +5120,6 @@ static s32 AI_CalcMoveEffectScore(enum BattlerId battlerAtk, enum BattlerId batt
               && !IsBattleMoveStatus(incomingMove) && AI_GetBattlerMoveTargetType(battlerDef, incomingMove) != TARGET_USER)
                 ADJUST_SCORE(ProtectChecks(battlerAtk, battlerDef, move, incomingMove));
             break;
-        case PROTECT_KINGS_SHIELD:
-            if (aiData->abilities[battlerAtk] == ABILITY_STANCE_CHANGE //Special logic for Aegislash
-             && gBattleMons[battlerAtk].species == SPECIES_AEGISLASH_BLADE
-             && !IsBattlerIncapacitated(battlerDef, aiData->abilities[battlerDef]))
-            {
-                ADJUST_SCORE(GOOD_EFFECT);
-                break;
-            }
-            [[fallthrough]];
         default: // protect
             ADJUST_SCORE(ProtectChecks(battlerAtk, battlerDef, move, incomingMove));
             break;
@@ -6303,6 +6295,103 @@ static s32 AI_CalcAdditionalEffectScore(enum BattlerId battlerAtk, enum BattlerI
 }
 
 // AI_FLAG_CHECK_VIABILITY - Chooses best possible move to hit player
+// Only a known partner plan can remove a threat. In particular, do not
+// query the opponent's selected move to decide Quick Guard eligibility.
+static bool32 PartnerCoversStanceHit(enum BattlerId holder, enum BattlerId foe, enum Move threat)
+{
+    enum Move guard = gAiLogicData->partnerMove;
+    if (!AI_HasCommittedStanceAlly(holder) || MoveIgnoresProtect(threat)
+     || AI_CanContactBypassProtect(foe, holder, threat))
+        return FALSE;
+
+    enum BattlerId ally = GetPartnerBattler(holder);
+    if (!AI_StanceAllyActsFirst(ally, foe, guard, threat))
+        return FALSE;
+
+    switch (guard)
+    {
+    case MOVE_WIDE_GUARD:
+        return IsSpreadMove(AI_GetBattlerMoveTargetType(foe, threat));
+    case MOVE_QUICK_GUARD:
+        return GetBattleMovePriority(foe, gAiLogicData->abilities[foe], threat) > 0;
+    case MOVE_MAT_BLOCK:
+        return IsBattlersFirstTurn(ally) && !IsBattleMoveStatus(threat);
+    default:
+        return FALSE;
+    }
+}
+
+// Use only the chooser's own candidate or a scored ally. Require an
+// immediate, accurate minimum-roll KO and strict order, including priority.
+static bool32 StanceThreatRemoved(enum BattlerId actor, enum BattlerId target, enum Move move, enum BattlerId foe, enum Move threat)
+{
+    const struct AiLogicData *ai = gAiLogicData;
+    if (target != foe || !IsMoveValid(move) || GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS
+     || AI_GetBattlerMoveTargetType(actor, move) != TARGET_SELECTED
+     || !AI_IsSlower(foe, actor, threat, move, CONSIDER_PRIORITY)
+     || IsBattlerIncapacitated(actor, ai->abilities[actor])
+     || gBattleMoveEffects[GetMoveEffect(move)].twoTurnEffect
+     || GetMoveEffect(move) == EFFECT_FUTURE_SIGHT || GetMoveEffect(move) == EFFECT_FOCUS_PUNCH
+     || GetMoveEffect(move) == EFFECT_SUCKER_PUNCH || GetMoveEffect(move) == EFFECT_REFLECT_DAMAGE)
+        return FALSE;
+    u32 slot = GetMoveSlot(gBattleMons[actor].moves, move);
+    return slot < MAX_MON_MOVES && ai->moveAccuracy[actor][foe][slot] >= 100
+        && ai->simulatedDmg[actor][foe][slot].minimum >= gBattleMons[foe].hp
+        && !IsSubstituteProtected(actor, foe, ai->abilities[actor], move)
+        && !CanEndureHit(actor, foe, move);
+}
+
+// Keep restoration separate from ProtectChecks. A spread threat can hit
+// both allies. With two live targets, reserve only the strongest uncertain
+// single hit instead of assuming that both opponents focus this holder.
+s32 AI_StanceExposureScore(enum BattlerId holder, enum BattlerId target, enum Move move)
+{
+    if (holder >= gBattlersCount || target >= gBattlersCount || !IsMoveValid(move)
+     || !BattlerHasAi(holder) || gAiLogicData->abilities[holder] != ABILITY_STANCE_CHANGE)
+        return 0;
+
+    u32 before = 0, after = 0, possibleBefore = 0, possibleAfter = 0;
+    for (enum BattlerId foe = 0; foe < gBattlersCount; foe++)
+    {
+        if (!IsBattlerAlive(foe) || IsBattlerAlly(holder, foe))
+            continue;
+        enum Move threat = GetIncomingMove(holder, foe, gAiLogicData);
+        if (!IsMoveValid(threat) || GetMoveCategory(threat) == DAMAGE_CATEGORY_STATUS
+         || PartnerCoversStanceHit(holder, foe, threat)
+         || StanceThreatRemoved(holder, target, move, foe, threat))
+            continue;
+        enum BattlerId ally = GetPartnerBattler(holder);
+        if (AI_HasCommittedStanceAlly(holder)
+         && StanceThreatRemoved(ally, gAiBattleData->chosenTarget[ally], gAiLogicData->partnerMove, foe, threat))
+            continue;
+        enum MoveTarget kind = GetMoveTarget(threat);
+        if (kind == TARGET_USER || kind == TARGET_ALLY || kind == TARGET_USER_OR_ALLY || kind == TARGET_USER_AND_ALLY)
+            continue;
+        u32 current = AI_StanceIncomingDamage(holder, foe, MOVE_NONE, threat);
+        u32 result = AI_StanceIncomingDamage(holder, foe, move, threat);
+        if (HasPartner(holder) && !IsSpreadMove(kind))
+        {
+            possibleBefore = max(possibleBefore, current);
+            possibleAfter = max(possibleAfter, result);
+        }
+        else
+        {
+            before += current;
+            after += result;
+        }
+    }
+    before += possibleBefore;
+    after += possibleAfter;
+    if (before == after)
+        return 0;
+    u32 hp = gBattleMons[holder].hp;
+    if (before >= hp && after < hp)
+        return GOOD_EFFECT;
+    if (before < hp && after >= hp)
+        return BAD_EFFECT;
+    return 0;
+}
+
 static s32 AI_CheckViability(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, s32 score)
 {
     struct AiLogicData *aiData = gAiLogicData;
@@ -6332,6 +6421,7 @@ static s32 AI_CheckViability(enum BattlerId battlerAtk, enum BattlerId battlerDe
     ADJUST_SCORE(AI_CalcMoveEffectScore(battlerAtk, battlerDef, move, aiData));
     ADJUST_SCORE(AI_CalcAdditionalEffectScore(battlerAtk, battlerDef, move, aiData));
     ADJUST_SCORE(AI_CalcHoldEffectMoveScore(battlerAtk, battlerDef, move, aiData));
+    ADJUST_SCORE(AI_StanceExposureScore(battlerAtk, battlerDef, move));
 
     return score;
 }

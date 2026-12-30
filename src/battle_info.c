@@ -446,6 +446,16 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Rage Mode"),
         COMPOUND_STRING("Boosts offenses and Speed.")
     },
+    [INFO_STANCE_SHIELD] =
+    {
+        COMPOUND_STRING("Shield Stance"),
+        COMPOUND_STRING("Uses its original stat distribution.")
+    },
+    [INFO_STANCE_BLADE] =
+    {
+        COMPOUND_STRING("Blade Stance"),
+        COMPOUND_STRING("Swaps base Atk and Def, and base Sp. Atk and Sp. Def.")
+    },
     [INFO_COPIED_ZEN] =
     {
         COMPOUND_STRING("Zen Mode (Copied)"),
@@ -2692,6 +2702,15 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
     TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    enum PublicStance stance = gBattleStruct->publicStance[battler];
+    if (BattleInfo_IsLocalBattler(battler))
+    {
+        stance = PUBLIC_STANCE_UNKNOWN;
+        if (InspectBattlerEffects(battler).ability == ABILITY_STANCE_CHANGE)
+            stance = CurrentStance(battler) == STANCE_BLADE ? PUBLIC_STANCE_BLADE : PUBLIC_STANCE_SHIELD;
+    }
+    if (stance != PUBLIC_STANCE_UNKNOWN)
+        TryAddActiveStatus(stance == PUBLIC_STANCE_BLADE ? INFO_STANCE_BLADE : INFO_STANCE_SHIELD, TRUE, side);
     // Max starts at three and loses exactly one turn per public end turn.
     // ENG-018 moves this clock with the occupant and retires it on exit.
     if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX)

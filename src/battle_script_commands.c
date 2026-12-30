@@ -8403,6 +8403,12 @@ void BS_HandleFormChange(void)
     else // Update healthbox.
     {
         enum Species species = gBattleMons[battler].species;
+        // A doll suppresses the copy animation. Its later reveal reloads
+        // publicSpecies, so advance only an already visible sword identity.
+        if (cmd->caseId == 3 && gBattleStruct->illusion[battler].state == ILLUSION_OFF
+         && (gBattleStruct->publicSpecies[battler] == SPECIES_AEGISLASH_SHIELD
+          || gBattleStruct->publicSpecies[battler] == SPECIES_AEGISLASH_BLADE))
+            PublishBattlerSpecies(battler, species);
         if ((species == SPECIES_MIMIKYU_BUSTED || species == SPECIES_MIMIKYU_BUSTED_TOTEM)
          && gBattleStruct->illusion[battler].state == ILLUSION_OFF)
         {
@@ -9006,7 +9012,7 @@ void BS_UpdateDynamax(void)
     {
         struct BattlePokemon *active = &gBattleMons[battler];
         bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
-        if (active->volatiles.transformed || IsHpModeAbility(active->ability)
+        if (active->volatiles.transformed || active->ability == ABILITY_STANCE_CHANGE || IsHpModeAbility(active->ability)
          || GetVirtualModeAbility(battler) != ABILITY_NONE)
         {
             // Neither snapshots nor live mode views can be reconstructed

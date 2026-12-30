@@ -365,36 +365,66 @@ static enum CancelerResult CancelerDisabled(struct BattleCalcValues *cv)
     return CANCELER_RESULT_SUCCESS;
 }
 
+static enum CancelerResult CommitStanceMove(struct BattleCalcValues *cv)
+{
+    enum Stance stance = GetMoveStance(cv->move);
+    if (stance == STANCE_UNCHANGED)
+        return CANCELER_RESULT_SUCCESS;
+    if (TryCopiedNativeStance(cv->battlerAtk, stance))
+    {
+        gBattleScripting.battler = cv->battlerAtk;
+        BattleScriptCall(BattleScript_CopiedNativeStance);
+    }
+    else if (TryVirtualStanceChange(cv->battlerAtk, stance))
+    {
+        gBattleScripting.battler = cv->battlerAtk;
+        BattleScriptCall(stance == STANCE_BLADE ? BattleScript_BladeStance : BattleScript_ShieldStance);
+    }
+    else if (!TryFormChangeBeforeMove())
+        return CANCELER_RESULT_SUCCESS;
+
+    // Only the announced transition is public. Same-stance actions reveal nothing.
+    gBattleStruct->publicStance[cv->battlerAtk] = stance == STANCE_BLADE
+        ? PUBLIC_STANCE_BLADE : PUBLIC_STANCE_SHIELD;
+    return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT;
+}
+
+// Called moves check these restrictions after caller PP deduction. Stance
+// eligibility needs the same answer earlier, without running failure effects.
+static const u8 *GetVolatileBlockScript(const struct BattleCalcValues *cv)
+{
+    bool32 zMove = GetActiveGimmick(cv->battlerAtk) == GIMMICK_Z_MOVE;
+    if (!zMove && IsHealBlockPreventingMove(cv->battlerAtk, cv->move))
+        return BattleScript_MoveUsedHealBlockPrevents;
+    if (IsGravityPreventingMove(zMove ? gBattleStruct->baseMove : cv->move))
+        return BattleScript_MoveUsedGravityPrevents;
+    if (!zMove && gBattleMons[cv->battlerAtk].volatiles.throatChopTimer > 0 && IsSoundMove(cv->move))
+        return BattleScript_MoveUsedIsThroatChopPrevented;
+    return NULL;
+}
+
 static enum CancelerResult CancelerVolatileBlocked(struct BattleCalcValues *cv)
 {
-    enum CancelerResult result = CANCELER_RESULT_SUCCESS;
-
-    if (GetActiveGimmick(cv->battlerAtk) != GIMMICK_Z_MOVE
-     && IsHealBlockPreventingMove(cv->battlerAtk, cv->move))
+    const u8 *script = GetVolatileBlockScript(cv);
+    if (script != NULL)
     {
-        gBattleScripting.battler = cv->battlerAtk;
+        if (script != BattleScript_MoveUsedIsThroatChopPrevented)
+            gBattleScripting.battler = cv->battlerAtk;
         CancelMultiTurnMoves(cv->battlerAtk);
-        gBattlescriptCurrInstr = BattleScript_MoveUsedHealBlockPrevents;
-        result = CANCELER_RESULT_FAILURE;
-    }
-    else if (IsGravityPreventingMove(GetActiveGimmick(cv->battlerAtk) == GIMMICK_Z_MOVE ? gBattleStruct->baseMove : cv->move))
-    {
-        gBattleScripting.battler = cv->battlerAtk;
-        CancelMultiTurnMoves(cv->battlerAtk);
-        gBattlescriptCurrInstr = BattleScript_MoveUsedGravityPrevents;
-        result = CANCELER_RESULT_FAILURE;
-    }
-    else if (GetActiveGimmick(cv->battlerAtk) != GIMMICK_Z_MOVE && gBattleMons[cv->battlerAtk].volatiles.throatChopTimer > 0 && IsSoundMove(cv->move))
-    {
-        CancelMultiTurnMoves(cv->battlerAtk);
-        gBattlescriptCurrInstr = BattleScript_MoveUsedIsThroatChopPrevented;
-        result = CANCELER_RESULT_FAILURE;
+        gBattlescriptCurrInstr = script;
+        return CANCELER_RESULT_FAILURE;
     }
 
     if (gBattleStruct->snatchedMoveIsUsed)
-        gBattleStruct->eventState.atkCanceler = CANCELER_SET_TARGETS - 1; // minus one since state is incremented on success by default
+    {
+        // The thief resumes at targeting and skips the ordinary stance gate.
+        gBattleStruct->eventState.atkCanceler = CANCELER_SET_TARGETS - 1;
+        if (B_STANCE_CHANGE_FAIL >= GEN_7
+         && cv->abilities[cv->battlerAtk] == ABILITY_STANCE_CHANGE)
+            return CommitStanceMove(cv);
+    }
 
-    return result;
+    return CANCELER_RESULT_SUCCESS;
 }
 
 static enum CancelerResult CancelerTaunted(struct BattleCalcValues *cv)
@@ -662,7 +692,32 @@ static enum CancelerResult CancelerThaw(struct BattleCalcValues *cv)
 
 static enum CancelerResult CancelerStanceChangeTwo(struct BattleCalcValues *cv)
 {
-    if (B_STANCE_CHANGE_FAIL >= GEN_7 && gChosenMove == cv->move && TryFormChangeBeforeMove())
+    if (B_STANCE_CHANGE_FAIL < GEN_7)
+        return CANCELER_RESULT_SUCCESS;
+
+    // Submove scripts install the actual move before resuming here.
+    if (cv->abilities[cv->battlerAtk] == ABILITY_STANCE_CHANGE)
+    {
+        if (gBattleStruct->submoveAnnouncement == SUBMOVE_FAILURE
+         || (gBattleStruct->submoveAnnouncement == SUBMOVE_SUCCESS && GetVolatileBlockScript(cv) != NULL))
+            return CANCELER_RESULT_SUCCESS;
+
+        // Last-to-act guards and late Mat Block attempts fail before Snatch.
+        if (MoveCanBeSnatched(cv->move)
+         && (cv->moveEffect == EFFECT_MAT_BLOCK
+                ? IsBattlersFirstTurn(cv->battlerAtk) && !gSpecialStatuses[cv->battlerAtk].backUpTarget
+                : !IsLastMonToMove(cv->battlerAtk)))
+        {
+            for (u32 i = 0; i < gCurrentTurnActionNumber; i++)
+                if (gProtectStructs[gBattlerByTurnOrder[i]].stealMove)
+                    return CANCELER_RESULT_SUCCESS;
+        }
+        return CommitStanceMove(cv);
+    }
+    else if (gChosenMove != cv->move)
+        return CANCELER_RESULT_SUCCESS;
+
+    if (TryFormChangeBeforeMove())
         return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT;
     return CANCELER_RESULT_SUCCESS;
 }

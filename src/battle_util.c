@@ -3051,6 +3051,22 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         gBattleScripting.battler = battler;
         switch (gLastUsedAbility)
         {
+        case ABILITY_STANCE_CHANGE:
+            if (gBattleStruct->stance[battler] == STANCE_PENDING_NATIVE_RESET)
+            {
+                gBattleStruct->stance[battler] = STANCE_SHIELD;
+                if (TryCopiedNativeStance(battler, STANCE_SHIELD))
+                {
+                    BattleScriptCall(BattleScript_CopiedNativeStance);
+                    effect++;
+                }
+                else if (TryBattleFormChange(battler, FORM_CHANGE_STANCE_ACQUIRED, ABILITY_STANCE_CHANGE))
+                {
+                    BattleScriptCall(BattleScript_BattlerFormChange);
+                    effect++;
+                }
+            }
+            break;
         case ABILITY_TRACE:
             if (!gBattleMons[battler].volatiles.traceActivated)
             {
@@ -5149,12 +5165,36 @@ void UpdateTruantToggleForAbilityChange(enum BattlerId battler, enum Ability old
     }
 }
 
+static void SetStanceStats(enum BattlerId battler, struct Pokemon *mon, enum Stance stance, bool32 trick);
+static void ActivateCopiedStance(enum BattlerId user);
+static void ApplyCopiedStance(enum BattlerId battler, enum Stance stance);
+
 void OverwriteBattlerAbility(enum BattlerId battler, enum Ability ability)
 {
     enum Ability oldAbility = gBattleMons[battler].ability;
 
     if (oldAbility == ABILITY_FORECAST && ability != oldAbility && GetActiveGimmick(battler) != GIMMICK_TERA)
         RestoreForecastTypes(battler);
+    if (oldAbility != ability && ability == ABILITY_STANCE_CHANGE
+     && gBattleMons[battler].volatiles.transformed && gBattleStruct->stanceSnapshot[battler].valid)
+    {
+        ActivateCopiedStance(battler);
+        ApplyCopiedStance(battler, STANCE_SHIELD);
+        if (gBattleMons[battler].species == SPECIES_AEGISLASH_BLADE)
+            gBattleStruct->stance[battler] = STANCE_PENDING_NATIVE_RESET;
+    }
+    if (oldAbility != ability && !gBattleMons[battler].volatiles.transformed)
+    {
+        if (oldAbility == ABILITY_STANCE_CHANGE)
+            TryVirtualStanceChange(battler, STANCE_SHIELD);
+        if (ability == ABILITY_STANCE_CHANGE)
+            gBattleStruct->stance[battler] = gBattleMons[battler].species == SPECIES_AEGISLASH_BLADE
+                ? STANCE_PENDING_NATIVE_RESET : STANCE_SHIELD;
+    }
+    // Committed ability replacement, never an ability query or prediction.
+    if (oldAbility != ability)
+        gBattleStruct->publicStance[battler] = ability == ABILITY_STANCE_CHANGE
+            ? PUBLIC_STANCE_SHIELD : PUBLIC_STANCE_UNKNOWN;
     gBattleMons[battler].ability = gBattleMons[battler].volatiles.overwrittenAbility = ability;
     UpdateTruantToggleForAbilityChange(battler, oldAbility);
 }
@@ -9091,17 +9131,42 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         if (GetConfig(B_AUTOTOMIZE_FORM_CHANGE) >= GEN_6)
             gBattleMons[battler].volatiles.autotomizeCount = 0;
         struct ForecastState previous = gBattleStruct->forecast[battler];
-        enum Type addedType = gBattleMons[battler].types[2];
+        bool32 stanceChange = oldAbility == ABILITY_STANCE_CHANGE
+            && (method == FORM_CHANGE_BATTLE_BEFORE_MOVE || method == FORM_CHANGE_BATTLE_BEFORE_MOVE_CATEGORY
+             || method == FORM_CHANGE_STANCE_ACQUIRED);
+        enum Type oldTypes[3];
+        memcpy(oldTypes, bp->types, sizeof(oldTypes));
+        enum Type addedType = oldTypes[2];
         gBattleStruct->forecast[battler] = (struct ForecastState){0};
+        bool32 maxStance = oldAbility == ABILITY_STANCE_CHANGE
+            && (method == FORM_CHANGE_BATTLE_GIGANTAMAX || gSpeciesInfo[currentSpecies].isGigantamax);
+        if (method == FORM_CHANGE_BATTLE_MEGA_EVOLUTION_ITEM || method == FORM_CHANGE_BATTLE_MEGA_EVOLUTION_MOVE)
+        {
+            gBattleStruct->stance[battler] = STANCE_SHIELD;
+            gBattleStruct->publicStance[battler] = PUBLIC_STANCE_UNKNOWN;
+        }
         RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX, TRUE);
+        if (maxStance && bp->ability != oldAbility)
+        {
+            bp->ability = oldAbility;
+            if (gBattleStruct->stance[battler] == STANCE_BLADE)
+                SetStanceStats(battler, mon, STANCE_BLADE, FALSE);
+        }
         // Weather changes must not replace an exchanged ability with the
         // party slot's ability. Suppression is still evaluated separately.
         if (method == FORM_CHANGE_BATTLE_WEATHER && gBattleMons[battler].volatiles.overwrittenAbility)
             gBattleMons[battler].ability = oldAbility;
 
+        if (stanceChange)
+        {
+            bp->ability = oldAbility;
+            memcpy(bp->types, oldTypes, sizeof(oldTypes));
+            bp->speed = speed;
+        }
+
         // Form copies reset split flags and load unswapped natural stats.
         // Preserve independent replacements across native and virtual routes.
-        if (mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
+        if (stanceChange || oldAbility == ABILITY_STANCE_CHANGE || bp->ability == ABILITY_STANCE_CHANGE || mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
          || IsHpModeAbility(bp->ability) || IsHpModeAbility(ability))
         {
             bp->splitAttack = splitAtk;
@@ -10099,6 +10164,236 @@ static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 
     return value;
 }
 
+enum Stance GetMoveStance(enum Move move)
+{
+    switch (move)
+    {
+    case MOVE_KINGS_SHIELD:
+    case MOVE_PROTECT:
+    case MOVE_DETECT:
+    case MOVE_SPIKY_SHIELD:
+    case MOVE_BANEFUL_BUNKER:
+    case MOVE_OBSTRUCT:
+    case MOVE_SILK_TRAP:
+    case MOVE_BURNING_BULWARK:
+    case MOVE_WIDE_GUARD:
+    case MOVE_QUICK_GUARD:
+    case MOVE_CRAFTY_SHIELD:
+    case MOVE_MAT_BLOCK:
+    case MOVE_MAX_GUARD:
+        return STANCE_SHIELD;
+    default:
+        return GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS ? STANCE_UNCHANGED : STANCE_BLADE;
+    }
+}
+
+// Map only the base. Nature, effort and effective IV belong to the destination.
+u32 CalculateStanceStat(struct Pokemon *mon, enum Species species, enum Stat stat, enum Stance stance)
+{
+    enum Stat source = stat;
+    if (stance == STANCE_BLADE)
+    {
+        switch (stat)
+        {
+        case STAT_ATK: source = STAT_DEF; break;
+        case STAT_DEF: source = STAT_ATK; break;
+        case STAT_SPATK: source = STAT_SPDEF; break;
+        case STAT_SPDEF: source = STAT_SPATK; break;
+        default: break;
+        }
+    }
+    return CalculateBattleStatFromBase(mon, stat, GetSpeciesBaseStat(species, source));
+}
+
+static u32 GetStanceBattleStat(struct Pokemon *mon, enum Species species, enum Stat stat, enum Stance stance)
+{
+#if TESTING
+    // The battle fixture API uses these flags to pin explicitly supplied values.
+    if (gMain.inBattle && GetMonData(mon, MON_DATA_HYPER_TRAINED_HP + stat))
+        return GetMonData(mon, MON_DATA_MAX_HP + stat);
+#endif
+    return CalculateStanceStat(mon, species, stat, stance);
+}
+
+// A successful copy owns both distributions, even before it gains the ability.
+// The live stats come from Transform itself, including any replacements.
+static void ActivateCopiedStance(enum BattlerId user)
+{
+    struct StanceSnapshot *copy = &gBattleStruct->stanceSnapshot[user];
+    struct BattlePokemon *bp = &gBattleMons[user];
+    bp->volatiles.powerTrick = copy->trick;
+    bp->splitAttack = copy->splitAttack;
+    bp->splitDefense = copy->splitDefense;
+    gBattleStruct->battlerState[user].powerSplit = copy->powerSplit;
+    gBattleStruct->battlerState[user].guardSplit = copy->guardSplit;
+}
+
+static bool32 IsSwordForm(enum Species species)
+{
+    return species == SPECIES_AEGISLASH_SHIELD || species == SPECIES_AEGISLASH_BLADE;
+}
+
+enum Stance CurrentStance(enum BattlerId battler)
+{
+    enum Species species = gBattleMons[battler].species;
+    if (IsSwordForm(species))
+        return species == SPECIES_AEGISLASH_BLADE ? STANCE_BLADE : STANCE_SHIELD;
+    return gBattleStruct->stance[battler];
+}
+
+// Caller supplies the resolved ability through the battle view. Entry candidates
+// have their own party index but must never consult the outgoing slot's state.
+bool32 ProjectStance(enum BattlerId battler, enum Stance stance, enum StanceProjection context, struct StanceStats *stats)
+{
+    if (battler >= gBattlersCount || stance > STANCE_BLADE)
+        return FALSE;
+    const struct BattlePokemon *bp = &gBattleMons[battler];
+    bool32 entering = context == STANCE_SWITCH_IN;
+    bool32 acquiring = context == STANCE_ACQUISITION;
+    if (!acquiring && bp->ability != ABILITY_STANCE_CHANGE)
+        return FALSE;
+
+    *stats = (struct StanceStats){bp->attack, bp->defense, bp->spAttack, bp->spDefense};
+    bool32 native = IsSwordForm(bp->species);
+    if (!acquiring && stance == (entering && !native ? STANCE_SHIELD : CurrentStance(battler)))
+        return TRUE;
+
+    u16 bases[4];
+    const u16 *values = bases;
+    if (!entering && bp->volatiles.transformed)
+    {
+        const struct StanceSnapshot *copy = &gBattleStruct->stanceSnapshot[battler];
+        if (!copy->valid)
+            return FALSE;
+        values = copy->stats[stance];
+    }
+    else
+    {
+        struct Pokemon *mon = GetBattlerMon(battler);
+        enum Species species = bp->species;
+        if (native)
+            species = stance == STANCE_BLADE ? SPECIES_AEGISLASH_BLADE : SPECIES_AEGISLASH_SHIELD;
+        static const enum Stat slots[] = {STAT_ATK, STAT_DEF, STAT_SPATK, STAT_SPDEF};
+        for (u32 slot = 0; slot < ARRAY_COUNT(slots); slot++)
+            bases[slot] = GetStanceBattleStat(mon, species, slots[slot], native ? STANCE_SHIELD : stance);
+    }
+    // A dormant Transform has not yet imported its donor's replacement flags.
+    const struct StanceSnapshot *latent = acquiring && bp->volatiles.transformed
+        ? &gBattleStruct->stanceSnapshot[battler] : NULL;
+    bool32 trick = !entering && (latent ? latent->trick : bp->volatiles.powerTrick);
+    if (entering || !(latent ? latent->splitAttack : bp->splitAttack))
+        *(trick ? &stats->defense : &stats->attack) = values[0];
+    if (entering || !(latent ? latent->splitDefense : bp->splitDefense))
+        *(trick ? &stats->attack : &stats->defense) = values[1];
+    if (entering || !(latent ? latent->powerSplit : gBattleStruct->battlerState[battler].powerSplit))
+        stats->spAttack = values[2];
+    if (entering || !(latent ? latent->guardSplit : gBattleStruct->battlerState[battler].guardSplit))
+        stats->spDefense = values[3];
+    return TRUE;
+}
+
+void CopyStanceSnapshot(enum BattlerId user, enum BattlerId donor)
+{
+    gBattleStruct->publicStance[user] = gBattleStruct->publicStance[donor];
+    struct StanceSnapshot *copy = &gBattleStruct->stanceSnapshot[user];
+    const struct BattlePokemon *target = &gBattleMons[donor];
+    static const enum Stat slots[] = {STAT_ATK, STAT_DEF, STAT_SPATK, STAT_SPDEF};
+    if (target->volatiles.transformed)
+    {
+        *copy = gBattleStruct->stanceSnapshot[donor];
+    }
+    else
+    {
+        struct Pokemon *mon = GetBattlerMon(donor);
+        for (u32 stance = STANCE_SHIELD; stance <= STANCE_BLADE; stance++)
+        {
+            enum Species species = target->species;
+            bool32 native = IsSwordForm(species);
+            if (native)
+                species = stance == STANCE_BLADE ? SPECIES_AEGISLASH_BLADE : SPECIES_AEGISLASH_SHIELD;
+            for (u32 i = 0; i < ARRAY_COUNT(slots); i++)
+                copy->stats[stance][i] = GetStanceBattleStat(mon, species, slots[i], native ? STANCE_SHIELD : stance);
+        }
+        copy->valid = TRUE;
+        copy->trick = target->volatiles.powerTrick;
+        copy->splitAttack = target->splitAttack;
+        copy->splitDefense = target->splitDefense;
+        copy->powerSplit = gBattleStruct->battlerState[donor].powerSplit;
+        copy->guardSplit = gBattleStruct->battlerState[donor].guardSplit;
+    }
+    if (GetBattlerAbility(donor) == ABILITY_STANCE_CHANGE)
+    {
+        ActivateCopiedStance(user);
+        gBattleStruct->stance[user] = IsSwordForm(target->species)
+            ? target->species == SPECIES_AEGISLASH_BLADE : gBattleStruct->stance[donor];
+    }
+}
+
+static void ApplyCopiedStance(enum BattlerId battler, enum Stance stance)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    const u16 *stats = gBattleStruct->stanceSnapshot[battler].stats[stance];
+    bool32 trick = bp->volatiles.powerTrick;
+    if (!bp->splitAttack)
+        *(trick ? &bp->defense : &bp->attack) = stats[0];
+    if (!bp->splitDefense)
+        *(trick ? &bp->attack : &bp->defense) = stats[1];
+    if (!gBattleStruct->battlerState[battler].powerSplit)
+        bp->spAttack = stats[2];
+    if (!gBattleStruct->battlerState[battler].guardSplit)
+        bp->spDefense = stats[3];
+    gBattleStruct->stance[battler] = stance;
+}
+
+bool32 TryCopiedNativeStance(enum BattlerId battler, enum Stance stance)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!bp->volatiles.transformed || !IsSwordForm(bp->species)
+     || !gBattleStruct->stanceSnapshot[battler].valid || stance > STANCE_BLADE)
+        return FALSE;
+    enum Species species = stance == STANCE_BLADE ? SPECIES_AEGISLASH_BLADE : SPECIES_AEGISLASH_SHIELD;
+    if (bp->species == species)
+        return FALSE;
+    ApplyCopiedStance(battler, stance);
+    bp->species = species;
+    gBattleSpritesDataPtr->battlerData[battler].transformSpecies = species;
+    return TRUE;
+}
+
+static void SetStanceStats(enum BattlerId battler, struct Pokemon *mon, enum Stance stance, bool32 trick)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    const struct BattlerState *state = &gBattleStruct->battlerState[battler];
+    // Power Trick changes placement. The split flags track logical ownership.
+    if (!bp->splitAttack)
+        *(trick ? &bp->defense : &bp->attack) = GetStanceBattleStat(mon, bp->species, STAT_ATK, stance);
+    if (!bp->splitDefense)
+        *(trick ? &bp->attack : &bp->defense) = GetStanceBattleStat(mon, bp->species, STAT_DEF, stance);
+    if (!state->powerSplit)
+        bp->spAttack = GetStanceBattleStat(mon, bp->species, STAT_SPATK, stance);
+    if (!state->guardSplit)
+        bp->spDefense = GetStanceBattleStat(mon, bp->species, STAT_SPDEF, stance);
+}
+
+bool32 TryVirtualStanceChange(enum BattlerId battler, enum Stance stance)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if ((stance != STANCE_SHIELD && stance != STANCE_BLADE) || gBattleStruct->stance[battler] == stance
+     || IsSwordForm(bp->species))
+        return FALSE;
+
+    if (bp->volatiles.transformed)
+    {
+        if (!gBattleStruct->stanceSnapshot[battler].valid)
+            return FALSE;
+        ApplyCopiedStance(battler, stance);
+        return TRUE;
+    }
+    SetStanceStats(battler, GetBattlerMon(battler), stance, bp->volatiles.powerTrick);
+    gBattleStruct->stance[battler] = stance;
+    return TRUE;
+}
+
 u32 GetVirtualModeBonus(u32 bst)
 {
     static const struct { u16 bst, bonus; } curve[] =
@@ -10566,6 +10861,11 @@ void CopyMonLevelAndBaseStatsToBattleMon(enum BattlerId battler, struct Pokemon 
     ApplyZeroToHeroStats(battler);
     // A fresh stat copy has replaced both split pairs.
     ResetSplitStats(battler);
+    // A level-up copies natural values before its caller reapplies Power Trick.
+    if (gBattleStruct->stance[battler] == STANCE_BLADE
+     && gBattleMons[battler].ability == ABILITY_STANCE_CHANGE
+     && !gBattleMons[battler].volatiles.transformed)
+        SetStanceStats(battler, mon, STANCE_BLADE, FALSE);
     ApplyIceFaceStats(battler, mon, TRUE);
 }
 

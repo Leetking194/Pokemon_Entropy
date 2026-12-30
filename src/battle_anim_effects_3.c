@@ -2342,6 +2342,13 @@ static void PublishSpeciesSwap(u8 taskId, enum SpeciesGfxChange cause)
     bool32 maxEnd = gBattlescriptCurrInstr == BattleScript_MaxEndWait
                  || gBattlescriptCurrInstr == BattleScript_MaxEndRetWait;
     enum Species previous = gBattleStruct->publicSpecies[battler];
+    // Changing copied sword artwork does not replace the copied type record.
+    if (cause == SPECIES_GFX_CHANGE_FORM_CHANGE && gBattleMons[battler].volatiles.transformed
+     && (species == SPECIES_AEGISLASH_SHIELD || species == SPECIES_AEGISLASH_BLADE))
+    {
+        PublishBattlerSpecies(battler, species);
+        return;
+    }
     if ((cause == SPECIES_GFX_CHANGE_FORM_CHANGE || cause == SPECIES_GFX_CHANGE_FORM_CHANGE_INSTANT)
      && gBattlescriptCurrInstr != BattleScript_TeraActivateWait
      && (!maxEnd || (previous < NUM_SPECIES && gSpeciesInfo[previous].isGigantamax)))

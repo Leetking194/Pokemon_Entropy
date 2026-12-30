@@ -3049,6 +3049,9 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
     ResetSplitStats(battlerLeavingField);
+    gBattleStruct->stance[battlerLeavingField] = STANCE_SHIELD;
+    gBattleStruct->publicStance[battlerLeavingField] = PUBLIC_STANCE_UNKNOWN;
+    gBattleStruct->stanceSnapshot[battlerLeavingField] = (struct StanceSnapshot){0};
     ResetVirtualModeState(battlerLeavingField);
 
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
@@ -3087,6 +3090,9 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
     gSpecialStatuses[battlerLeavingField].disguiseBroke = FALSE;
     gSpecialStatuses[battlerLeavingField].iceFaceBroke = FALSE;
     ResetSplitStats(battlerLeavingField);
+    gBattleStruct->stance[battlerLeavingField] = STANCE_SHIELD;
+    gBattleStruct->publicStance[battlerLeavingField] = PUBLIC_STANCE_UNKNOWN;
+    gBattleStruct->stanceSnapshot[battlerLeavingField] = (struct StanceSnapshot){0};
     ResetVirtualModeState(battlerLeavingField);
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;

@@ -1,4 +1,5 @@
 #include "global.h"
+#include "battle_dynamax.h"
 #include "battle_z_move.h"
 #include "malloc.h"
 #include "battle.h"
@@ -710,7 +711,7 @@ static inline void AI_RestoreBattlerTypes(enum BattlerId battlerAtk, enum Type *
     gBattleMons[battlerAtk].types[2] = types[2];
 }
 
-static inline void CalcDynamicMoveDamage(struct DamageContext *ctx, struct SimulatedDamage *simDamage)
+static inline void CalcDynamicMoveDamage(struct DamageContext *ctx, struct SimulatedDamage *simDamage, bool32 preview)
 {
     enum BattleMoveEffects effect = GetMoveEffect(ctx->move);
 
@@ -785,14 +786,14 @@ static inline void CalcDynamicMoveDamage(struct DamageContext *ctx, struct Simul
             median /= 2;
             minimum *= 4;
             maximum *= 5;
-            random *= RandomUniform(RNG_AI_DMG_ROLL_RANDOM, 4, 5);
+            random *= preview ? 1 : RandomUniform(RNG_AI_DMG_ROLL_RANDOM, 4, 5);
         }
         else
         {
             median *= 3;
             minimum *= 2;
             maximum *= 5;
-            random *= RandomUniform(RNG_AI_DMG_ROLL_RANDOM, 2, 5);
+            random *= preview ? 1 : RandomUniform(RNG_AI_DMG_ROLL_RANDOM, 2, 5);
         }
     }
     else if (ctx->abilities[ctx->battlerAtk] == ABILITY_PARENTAL_BOND
@@ -907,7 +908,7 @@ static void AI_ApplyModifiersAfterDmgRoll(struct DamageContext *ctx, struct Simu
     simDamage->random = HandleKOThroughBerryReduction(ctx, simDamage->random);
 }
 
-struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef)
+static struct SimulatedDamage CalcMoveDamageInternal(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef, bool32 preview)
 {
     struct SimulatedDamage simDamage = {0};
     enum Move move = aiCalc->move;
@@ -971,8 +972,16 @@ struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId
         ctx.holdEffects[battler] = aiData->holdEffects[battler];
     }
 
-    SetDynamicMoveCategory(battlerAtk, battlerDef, move);
+    // Setting the type clears the dynamic category. Resolve stat-dependent
+    // categories afterwards on the projected operands. For Max and Z previews
+    // the AI evaluates the candidate base move, never a live command slot.
+    bool32 stanceView = preview || (BattlerHasAi(battlerAtk) && ctx.abilities[battlerAtk] == ABILITY_STANCE_CHANGE);
+    if (!stanceView || (!preview && moveEffect == EFFECT_PRESENT))
+        SetDynamicMoveCategory(battlerAtk, battlerDef, move);
     SetTypeBeforeUsingMove(move, battlerAtk, ctx.abilities[battlerAtk], ctx.holdEffects[battlerAtk]);
+    if (stanceView && (moveEffect == EFFECT_PHOTON_GEYSER || moveEffect == EFFECT_TERA_BLAST
+                    || moveEffect == EFFECT_TERA_STARSTORM || moveEffect == EFFECT_SHELL_SIDE_ARM))
+        SetDynamicMoveCategory(battlerAtk, battlerDef, move);
 
     ctx.moveType = GetBattleMoveType(move);
     ctx.isCrit = ShouldCalcCritDamage(&ctx);
@@ -1004,7 +1013,7 @@ struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId
                 simDamage.minimum = GetDamageByRollType(oneTripleKickHit, DMG_ROLL_LOWEST);
                 simDamage.median = GetDamageByRollType(oneTripleKickHit, DMG_ROLL_MEDIAN);
                 simDamage.maximum = GetDamageByRollType(oneTripleKickHit, DMG_ROLL_HIGHEST);
-                simDamage.random = GetDamageByRollType(oneTripleKickHit, DMG_ROLL_RANDOM);
+                simDamage.random = preview ? simDamage.median : GetDamageByRollType(oneTripleKickHit, DMG_ROLL_RANDOM);
 
                 AI_ApplyModifiersAfterDmgRoll(&ctx, &simDamage);
             }
@@ -1016,13 +1025,13 @@ struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId
             simDamage.minimum = GetDamageByRollType(damage, DMG_ROLL_LOWEST);
             simDamage.median = GetDamageByRollType(damage, DMG_ROLL_MEDIAN);
             simDamage.maximum = GetDamageByRollType(damage, DMG_ROLL_HIGHEST);
-            simDamage.random = GetDamageByRollType(damage, DMG_ROLL_RANDOM);
+            simDamage.random = preview ? simDamage.median : GetDamageByRollType(damage, DMG_ROLL_RANDOM);
 
             AI_ApplyModifiersAfterDmgRoll(&ctx, &simDamage);
         }
 
         if (GetActiveGimmick(battlerAtk) != GIMMICK_Z_MOVE)
-            CalcDynamicMoveDamage(&ctx, &simDamage);
+            CalcDynamicMoveDamage(&ctx, &simDamage, preview);
 
         AI_RestoreBattlerTypes(battlerAtk, types);
     }
@@ -1048,6 +1057,234 @@ struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId
     gAiLogicData->aiCalcInProgress = FALSE;
     return simDamage;
 }
+
+static struct StanceStats ReadStanceStats(const struct BattlePokemon *bp)
+{
+    return (struct StanceStats){bp->attack, bp->defense, bp->spAttack, bp->spDefense};
+}
+
+static void LoadStanceStats(struct BattlePokemon *bp, struct StanceStats stats)
+{
+    bp->attack = stats.attack;
+    bp->defense = stats.defense;
+    bp->spAttack = stats.spAttack;
+    bp->spDefense = stats.spDefense;
+}
+
+static struct SimulatedDamage CalcPreservingDamageState(struct AiCalcValues *calc, enum BattlerId atk, enum BattlerId def, bool32 preview)
+{
+    enum Type type = gBattleStruct->dynamicMoveType;
+    enum DamageCategory category = gBattleStruct->dynamicMoveCategory;
+    u8 magnitude = gBattleStruct->magnitudeBasePower, present = gBattleStruct->presentBasePower;
+    bool32 ate = gBattleStruct->battlerState[atk].ateBoost;
+    bool32 gem = gSpecialStatuses[atk].gemBoost;
+    bool32 computing = gAiLogicData->aiCalcInProgress;
+    u8 hits = gMultiHitCounter, beatUp = gBattleStruct->beatUpSlot, gemParam = gSpecialStatuses[atk].gemParam;
+    struct SimulatedDamage damage = CalcMoveDamageInternal(calc, atk, def, preview);
+    gBattleStruct->dynamicMoveType = type;
+    gBattleStruct->dynamicMoveCategory = category;
+    gBattleStruct->magnitudeBasePower = magnitude;
+    gBattleStruct->presentBasePower = present;
+    gBattleStruct->battlerState[atk].ateBoost = ate;
+    gSpecialStatuses[atk].gemBoost = gem;
+    gAiLogicData->aiCalcInProgress = computing;
+    gMultiHitCounter = hits;
+    gBattleStruct->beatUpSlot = beatUp;
+    gSpecialStatuses[atk].gemParam = gemParam;
+    return damage;
+}
+
+// Only an actual projection needs to snapshot and replace the four stats.
+// Keep ordinary damage estimates off the stance path in doubles.
+static struct SimulatedDamage CalcStanceDamage(struct AiCalcValues *calc, enum BattlerId atk, enum BattlerId def, bool32 preview)
+{
+    if (gAiLogicData->abilities[atk] == ABILITY_STANCE_CHANGE && BattlerHasAi(atk))
+    {
+        enum Move move = calc->move;
+        if (GetMoveEffect(move) == EFFECT_NATURE_POWER && calc->gimmickAtk != GIMMICK_DYNAMAX)
+            move = GetNaturePowerMove();
+        struct StanceStats projected;
+        if (GetMoveStance(move) == STANCE_BLADE
+         && ProjectStance(atk, STANCE_BLADE, gAiLogicData->switchInCalc ? STANCE_SWITCH_IN : STANCE_CURRENT_HOLDER, &projected))
+        {
+            struct BattlePokemon *bp = &gBattleMons[atk];
+            struct StanceStats old = ReadStanceStats(bp);
+            LoadStanceStats(bp, projected);
+            struct SimulatedDamage damage = CalcPreservingDamageState(calc, atk, def, preview);
+            LoadStanceStats(bp, old);
+            return damage;
+        }
+    }
+    return CalcPreservingDamageState(calc, atk, def, preview);
+}
+
+struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef)
+{
+    return CalcStanceDamage(aiCalc, battlerAtk, battlerDef, FALSE);
+}
+
+// For a restricted foe use a neutral, uninvested public-species estimate.
+// Never read the other side's stance vectors, IVs, EVs, nature or party slot.
+static u32 PublicStat(enum Species species, enum Stat stat, u32 level)
+{
+    return (2 * GetSpeciesBaseStat(species, stat) + 31) * level / 100 + 5;
+}
+
+static u32 StanceHit(enum BattlerId holder, enum BattlerId foe, enum Move incoming)
+{
+    struct AiCalcValues calc = {.move = incoming, .weather = AI_GetWeather(), .terrain = gFieldTimers.terrain};
+    struct BattlePokemon *attacker = &gBattleMons[foe];
+    struct StanceStats saved = ReadStanceStats(attacker);
+    enum Type originalTypes[3];
+    AI_StoreBattlerTypes(foe, originalTypes);
+    enum Species species = attacker->species;
+    enum Item item = attacker->item;
+    enum Ability ability = attacker->ability;
+    if (!BattlerHasAi(foe))
+    {
+        // Do not consult private party composition, friendship or IVs to
+        // refine this estimate. Leave such threats to the ordinary chooser.
+        switch (GetMoveEffect(incoming))
+        {
+        case EFFECT_BEAT_UP:
+        case EFFECT_RETURN:
+        case EFFECT_FRUSTRATION:
+        case EFFECT_HIDDEN_POWER:
+            return 0;
+        default:
+            break;
+        }
+        enum Species face = gBattleStruct->publicSpecies[foe];
+        if (face == SPECIES_NONE || face >= NUM_SPECIES || face == SPECIES_EGG)
+            return 0;
+        bool32 blade = gBattleStruct->publicStance[foe] != PUBLIC_STANCE_UNKNOWN && GetMoveStance(incoming) == STANCE_BLADE;
+        if (blade && (face == SPECIES_AEGISLASH_SHIELD || face == SPECIES_AEGISLASH_BLADE))
+        {
+            face = SPECIES_AEGISLASH_BLADE;
+            blade = FALSE;
+        }
+        struct PublicDefense view = GetPublicDefense(foe);
+        if (!view.available || !view.certain)
+            return 0;
+        attacker->types[0] = view.core[0] < NUMBER_OF_MON_TYPES ? view.core[0] : TYPE_NONE;
+        attacker->types[1] = view.core[1] < NUMBER_OF_MON_TYPES ? view.core[1] : TYPE_NONE;
+        attacker->types[2] = view.added < NUMBER_OF_MON_TYPES ? view.added : TYPE_NONE;
+        attacker->species = face;
+        attacker->ability = gAiLogicData->abilities[foe];
+        if (gAiLogicData->holdEffects[foe] == HOLD_EFFECT_NONE)
+            attacker->item = ITEM_NONE;
+        attacker->attack = PublicStat(face, blade ? STAT_DEF : STAT_ATK, attacker->level);
+        attacker->defense = PublicStat(face, blade ? STAT_ATK : STAT_DEF, attacker->level);
+        attacker->spAttack = PublicStat(face, blade ? STAT_SPDEF : STAT_SPATK, attacker->level);
+        attacker->spDefense = PublicStat(face, blade ? STAT_SPATK : STAT_SPDEF, attacker->level);
+    }
+    u32 damage = CalcStanceDamage(&calc, foe, holder, TRUE).median;
+    LoadStanceStats(attacker, saved);
+    AI_RestoreBattlerTypes(foe, originalTypes);
+    attacker->species = species;
+    attacker->item = item;
+    attacker->ability = ability;
+    return damage;
+}
+
+bool32 AI_HasCommittedStanceAlly(enum BattlerId holder)
+{
+    enum BattlerId ally = GetPartnerBattler(holder);
+    const struct AiLogicData *ai = gAiLogicData;
+    if (!HasPartner(holder) || !BattlerHasAi(ally) || ai->partnerMoveSimulation || ai->aiPredictionInProgress
+     || !(ai->battlerMovesScored & (1u << ally)) || (ai->shouldSwitch & (1u << ally)))
+        return FALSE;
+    u32 slot = gAiBattleData->chosenMoveIndex[ally];
+    return slot < MAX_MON_MOVES && IsMoveValid(ai->partnerMove)
+        && gBattleMons[ally].moves[slot] == ai->partnerMove
+        && !IsMoveUnusable(slot, ai->partnerMove, ai->moveLimitations[ally])
+        && !IsBattlerIncapacitated(ally, ai->abilities[ally]);
+}
+
+// GetBattleMovePriority records Prankster and sets presentation flags
+// for status moves. For a known allied guard or Instruct, compare its
+// priority without publishing that ability during a hypothetical action.
+bool32 AI_StanceAllyActsFirst(enum BattlerId ally, enum BattlerId other, enum Move status, enum Move otherMove)
+{
+    enum Ability ability = gAiLogicData->abilities[ally];
+    if (ability != ABILITY_PRANKSTER)
+        return AI_IsSlower(other, ally, otherMove, status, CONSIDER_PRIORITY);
+    s32 priority = gProtectStructs[ally].quash ? -8 : GetMovePriority(status) + 1;
+    s32 otherPriority = GetBattleMovePriority(other, gAiLogicData->abilities[other], otherMove);
+    return priority == otherPriority ? AI_IsSlower(other, ally, otherMove, status, DONT_CONSIDER_PRIORITY)
+                                     : priority > otherPriority;
+}
+
+// A later Instruct repeats the holder's own action and cannot change its
+// stance a second time. An earlier one can repeat a previously printed move
+// (for example, after gaining the ability via Receiver). Use Instruct's
+// timing, not the printed move's priority. No speculative partner targets.
+static enum Stance BeforeInstructedHit(enum BattlerId holder, enum BattlerId foe, enum Move action, enum Move incoming)
+{
+    if (gAiLogicData->partnerMove != MOVE_INSTRUCT || !AI_HasCommittedStanceAlly(holder))
+        return STANCE_UNCHANGED;
+    enum BattlerId ally = GetPartnerBattler(holder);
+    if (gAiBattleData->chosenTarget[ally] != holder
+     || !AI_StanceAllyActsFirst(ally, holder, MOVE_INSTRUCT, action)
+     || !AI_StanceAllyActsFirst(ally, foe, MOVE_INSTRUCT, incoming)
+     || GetActiveGimmick(holder) == GIMMICK_DYNAMAX || gBattleStruct->gimmick.usableGimmick[holder] == GIMMICK_DYNAMAX)
+        return STANCE_UNCHANGED;
+    enum Move last = gLastPrintedMoves[holder];
+    const struct BattlePokemon *bp = &gBattleMons[holder];
+    if (!IsMoveValid(last) || IsMoveInstructBanned(last) || IsZMove(last) || IsMaxMove(last)
+     || MoveHasAdditionalEffectSelf(last, MOVE_EFFECT_RECHARGE) || gBattleMoveEffects[GetMoveEffect(last)].twoTurnEffect
+     || bp->volatiles.bideTurns || bp->volatiles.multipleTurns || bp->volatiles.semiInvulnerable == STATE_SKY_DROP_TARGET
+     || GetMoveEffect(action) == EFFECT_FOCUS_PUNCH || GetMoveEffect(action) == EFFECT_BEAK_BLAST
+     || GetMoveEffect(action) == EFFECT_SHELL_TRAP)
+        return STANCE_UNCHANGED;
+    for (u32 n = 0; n < MAX_MON_MOVES; n++)
+        if (bp->moves[n] == last && bp->pp[n])
+            return GetMoveStance(last);
+    return STANCE_UNCHANGED;
+}
+
+static u32 HitInStance(enum BattlerId holder, enum BattlerId foe, enum Move incoming, enum Stance stance)
+{
+    struct StanceStats projected;
+    if (stance == STANCE_UNCHANGED || stance == CurrentStance(holder)
+     || !ProjectStance(holder, stance, STANCE_CURRENT_HOLDER, &projected))
+        return StanceHit(holder, foe, incoming);
+    struct StanceStats saved = ReadStanceStats(&gBattleMons[holder]);
+    LoadStanceStats(&gBattleMons[holder], projected);
+    u32 result = StanceHit(holder, foe, incoming);
+    LoadStanceStats(&gBattleMons[holder], saved);
+    return result;
+}
+
+// Exposure if the attack connects. Protection success and bypass are scored
+// separately. Compare both directions because the ordinary ordering API gives
+// each side the benefit of a Speed tie.
+u32 AI_StanceIncomingDamage(enum BattlerId holder, enum BattlerId foe, enum Move action, enum Move incoming)
+{
+    if (holder >= gBattlersCount || foe >= gBattlersCount || !BattlerHasAi(holder)
+     || !IsBattlerAlive(holder) || !IsBattlerAlive(foe) || IsBattlerAlly(holder, foe)
+     || !IsMoveValid(incoming) || GetMoveCategory(incoming) == DAMAGE_CATEGORY_STATUS)
+        return 0;
+
+    if (!IsMoveValid(action) || gAiLogicData->abilities[holder] != ABILITY_STANCE_CHANGE
+     || IsBattlerIncapacitated(holder, ABILITY_STANCE_CHANGE))
+        return StanceHit(holder, foe, incoming);
+
+    enum Move ordered = action;
+    if ((GetActiveGimmick(holder) == GIMMICK_DYNAMAX || gBattleStruct->gimmick.usableGimmick[holder] == GIMMICK_DYNAMAX)
+     && GetMoveCategory(action) == DAMAGE_CATEGORY_STATUS)
+        ordered = MOVE_MAX_GUARD;
+    enum Stance prior = BeforeInstructedHit(holder, foe, ordered, incoming);
+    enum Stance stance = GetMoveStance(GetMoveEffect(ordered) == EFFECT_NATURE_POWER ? GetNaturePowerMove() : ordered);
+    if (stance == STANCE_UNCHANGED || !AI_IsFaster(holder, foe, ordered, incoming, CONSIDER_PRIORITY))
+        return HitInStance(holder, foe, incoming, prior);
+
+    u32 after = HitInStance(holder, foe, incoming, stance);
+    if (!AI_IsFaster(foe, holder, incoming, ordered, CONSIDER_PRIORITY))
+        return after;
+    return (HitInStance(holder, foe, incoming, prior) + after) / 2;
+}
+
 
 bool32 AI_IsDamagedByRecoil(enum BattlerId battler)
 {
@@ -6207,6 +6444,32 @@ void AbilityChangeScore(enum BattlerId battlerAtk, enum BattlerId battlerDef, en
 enum AIScore BattlerBenefitsFromAbilityScore(enum BattlerId battler, enum Ability ability, struct AiLogicData *aiData)
 {
     // Evaluate the proposed recipient, not the source's current bonuses.
+    if (ability == ABILITY_STANCE_CHANGE)
+    {
+        // Only judge our own usable attacks. Never price an opponent's private
+        // investment or read the dormant vectors of a restricted battler.
+        struct StanceStats shield, blade;
+        if (!BattlerHasAi(battler)
+         || !ProjectStance(battler, STANCE_SHIELD, STANCE_ACQUISITION, &shield)
+         || !ProjectStance(battler, STANCE_BLADE, STANCE_ACQUISITION, &blade))
+            return NO_INCREASE;
+        bool32 worse = FALSE;
+        for (u32 slot = 0; slot < MAX_MON_MOVES; slot++)
+        {
+            enum Move move = gBattleMons[battler].moves[slot];
+            if (!IsMoveValid(move) || !gBattleMons[battler].pp[slot] || GetMovePower(move) <= 1 || IsBattleMoveStatus(move))
+                continue;
+            bool32 press = GetMoveEffect(move) == EFFECT_BODY_PRESS;
+            bool32 physical = GetMoveCategory(move) == DAMAGE_CATEGORY_PHYSICAL;
+            u32 old = press ? shield.defense : physical ? shield.attack : shield.spAttack;
+            u32 newStat = press ? blade.defense : physical ? blade.attack : blade.spAttack;
+            if (newStat > old)
+                return DECENT_EFFECT;
+            worse |= newStat < old;
+        }
+        return worse ? BAD_EFFECT : NO_INCREASE;
+    }
+
     if (IsHpModeAbility(ability))
     {
         const struct BattlePokemon *bp = &gBattleMons[battler];

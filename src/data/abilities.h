@@ -1379,11 +1379,9 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_STANCE_CHANGE] =
     {
         .name = _("Stance Change"),
-        .description = COMPOUND_STRING("Swaps Forme as it battles."),
+        .description = COMPOUND_STRING("Attacks or guards shift stance."),
         .aiRating = 10,
-        .cantBeCopied = TRUE,
         .cantBeSwapped = TRUE,
-        .cantBeTraced = TRUE,
         .cantBeSuppressed = TRUE,
         .cantBeOverwritten = TRUE,
         .failsOnImposter = TRUE,

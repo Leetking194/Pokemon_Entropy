@@ -2739,6 +2739,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
 
     // Discard ownership before overwriting the user's stats and types. A
     // matching third slot in the copied snapshot belongs to neither mode.
+    gBattleStruct->stance[battlerAtk] = STANCE_SHIELD;
     ResetVirtualModeState(battlerAtk);
     // Report only a complete snapshot. A prior split or Speed Swap may
     // already have replaced parts of the target's mode adjustment.
@@ -2758,6 +2759,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     for (u32 i = 0; i < offsetof(struct BattlePokemon, pp); i++)
         battleMonAttacker[i] = battleMonTarget[i];
 
+    CopyStanceSnapshot(battlerAtk, battlerDef);
     PublishTransformTypes(battlerAtk, battlerDef);
     gBattleMons[battlerAtk].volatiles.overwrittenAbility = GetBattlerAbility(battlerDef);
 
@@ -3100,6 +3102,9 @@ static void HandleSetEffectPowerTrick(struct BattleCalcValues *cv, struct SetEff
 
     u32 temp;
     gBattleMons[se->effectBattler].volatiles.powerTrick = !gBattleMons[se->effectBattler].volatiles.powerTrick;
+    struct StanceSnapshot *copy = &gBattleStruct->stanceSnapshot[se->effectBattler];
+    if (copy->valid)
+        copy->trick = !copy->trick;
     SWAP(gBattleMons[se->effectBattler].attack, gBattleMons[se->effectBattler].defense, temp);
     PrepareStringBattleWithWait(STRINGID_PKMNSWITCHEDATKANDDEF, se->effectBattler);
     BattleScriptPushAndSet(se->script, BattleScript_WaitMessage);
@@ -3454,6 +3459,19 @@ void AverageBattlerStats(enum BattlerId battlerAtk, enum BattlerId battlerDef, e
         for (u32 i = 0; i < ARRAY_COUNT(battlers); i++)
         {
             struct BattlePokemon *mon = &gBattleMons[battlers[i]];
+            // A dormant donor can gain Stance Change after a later split.
+            struct StanceSnapshot *copy = &gBattleStruct->stanceSnapshot[battlers[i]];
+            if (copy->valid)
+            {
+                if ((stat == STAT_ATK) != copy->trick)
+                    copy->splitAttack = TRUE;
+                else
+                    copy->splitDefense = TRUE;
+                if (stat == STAT_ATK)
+                    copy->powerSplit = TRUE;
+                else
+                    copy->guardSplit = TRUE;
+            }
             if ((stat == STAT_ATK) != mon->volatiles.powerTrick)
                 mon->splitAttack = TRUE;
             else
