@@ -89,6 +89,9 @@ The director tests one subtest at a time. Give the setup, action and expected
 observable result for the current subtest, then wait for the director's
 observation before moving on.
 
+- Number independently selectable QA matches sequentially by picker position,
+  with no subletters. Battle Scene repeats may reuse the same number with
+  explicit ON/OFF labels.
 - Aim for roughly four to eight meaningful manual scenarios for an ordinary
   ability. This is a flexible guide with no minimum or maximum. Explain what
   justifies extra scenarios, such as complex interactions, visible changes,
