@@ -6130,8 +6130,8 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
             if (ctx.ability == formChanges[i].param1
                 && ctx.level >= formChanges[i].param4)
             {
-                // Keep Darmanitan's native threshold exact even for large odd maxima.
-                if (ctx.ability == ABILITY_ZEN_MODE || ctx.ability == ABILITY_RAGE_MODE)
+                // Exact half-HP thresholds, including large odd maxima.
+                if (ctx.ability == ABILITY_ZEN_MODE || ctx.ability == ABILITY_RAGE_MODE || ctx.ability == ABILITY_SHIELDS_DOWN)
                 {
                     if (ctx.hp && ctx.maxHP && (2u * ctx.hp <= ctx.maxHP) == (formChanges[i].param2 == HP_LOWER_EQ_THAN))
                         targetSpecies = formChanges[i].targetSpecies;

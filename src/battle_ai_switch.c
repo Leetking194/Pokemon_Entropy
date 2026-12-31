@@ -72,7 +72,10 @@ static enum Ability GetPartyMonAbilityForSwitchCalc(enum BattlerId battler, enum
 
 static bool32 CanProjectModeEntry(enum BattlerId battler)
 {
-    return IsAiBattlerAware(battler) && IsHpModeAbility(gAiLogicData->abilities[battler]);
+    enum Ability ability = gAiLogicData->abilities[battler];
+    if (ability == ABILITY_SHIELDS_DOWN)
+        return BattlerHasAi(battler) && IsAiBattlerAware(battler);
+    return IsHpModeAbility(ability) && IsAiBattlerAware(battler);
 }
 
 // The simulated battler already occupies its own party slot. Settle entry
@@ -109,7 +112,7 @@ static bool32 SettleModeEntry(enum BattlerId battler, struct Pokemon *mon, bool3
         bp->item = gAiLogicData->items[battler] = ITEM_NONE;
         gAiLogicData->holdEffects[battler] = HOLD_EFFECT_NONE;
     }
-    ProjectFreshHpMode(bp, mon, gAiLogicData->abilities[battler]);
+    ProjectEntryMode(bp, mon, gAiLogicData->abilities[battler]);
     return TRUE;
 }
 
@@ -371,8 +374,7 @@ bool32 IsSwitchinTSpikesAffected(enum BattlerId battler)
         return FALSE;
     if (IsLeafGuardProtected(battler, ability))
         return FALSE;
-    if (IsShieldsDownProtected(battler, ability))
-        return FALSE;
+    // Toxic Spikes precede the incoming holder's mode initialization.
     if (IsFlowerVeilProtected(battler))
         return FALSE;
     if (IsSafeguardProtected(opposingBattler, battler, gAiLogicData->abilities[opposingBattler]))
@@ -2044,7 +2046,7 @@ static s32 EstimateModeFollowup(const struct SwitchAiContext *context, enum Move
     if (2u * first->hp > first->maxHP)
     {
         other.hp = first->maxHP / 2;
-        if (!ProjectFreshHpMode(&other, mon, gAiLogicData->abilities[battler]))
+        if (!ProjectEntryMode(&other, mon, gAiLogicData->abilities[battler]))
             return damage;
     }
 

@@ -627,6 +627,13 @@ struct StanceSnapshot
     bool8 guardSplit:1;
 };
 
+// Immutable invested ATK, DEF, SpA, SpD, Speed for both distributions.
+// Live split and placement provenance follows the existing Transform record.
+struct ShieldsDonor
+{
+    u16 stats[2][5];
+};
+
 struct BattleStruct
 {
     struct BattlerState battlerState[MAX_BATTLERS_COUNT];
@@ -809,6 +816,10 @@ struct BattleStruct
     u8 stance[MAX_BATTLERS_COUNT];
     struct StanceSnapshot stanceSnapshot[MAX_BATTLERS_COUNT];
     u8 publicStance[MAX_BATTLERS_COUNT];
+    u8 shieldsDown[MAX_BATTLERS_COUNT]; // enum ShieldsDownMode
+    struct ShieldsDonor shieldsDonor[MAX_BATTLERS_COUNT];
+    u8 shieldsFlags[MAX_BATTLERS_COUNT]; // replacement and pending presentation
+    u8 publicShieldsDown[MAX_BATTLERS_COUNT]; // only witnessed live or fixed modes
 };
 
 struct AiBattleData

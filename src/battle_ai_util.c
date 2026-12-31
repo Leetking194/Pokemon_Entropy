@@ -4406,6 +4406,44 @@ bool32 ShouldAbsorb(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum M
     return FALSE;
 }
 
+// Only break a recovery decision on a changed KO race. The first incoming
+// hit always uses current stats. Exclude priority, unusual damage and ties.
+static s32 ShieldsRecovery(enum BattlerId user, enum BattlerId foe, u32 heal, bool32 first)
+{
+    const struct BattlePokemon *bp = &gBattleMons[user];
+    enum ShieldsDownMode mode = GetShieldsDownMode(user, ABILITY_SHIELDS_DOWN);
+    if (!heal || mode != SHIELDS_CORE || IsDoubleBattle())
+        return 0;
+    u32 hit = GetBestDmgFromBattler(foe, user, AI_DEFENDING);
+    if (hit >= bp->hp || 2u * (bp->hp + heal - hit) <= bp->maxHP)
+        return 0; // Preserve the existing emergency survival decision.
+    struct BattlePokemon next;
+    if (ProjectShieldsDown(user, ABILITY_SHIELDS_DOWN, bp->hp + heal - hit, &next) != SHIELDS_METEOR)
+        return 0;
+    u32 speed = gAiLogicData->speedStats[user] * next.speed / max(1, bp->speed);
+    u32 other = gAiLogicData->speedStats[foe];
+    bool32 room = !!(gFieldStatuses & STATUS_FIELD_TRICK_ROOM);
+    bool32 nowKO = FALSE, laterKO = FALSE;
+    for (u32 i = 0; i < MAX_MON_MOVES; i++)
+    {
+        enum Move attack = bp->moves[i];
+        if (IsMoveUnusable(i, attack, gAiLogicData->moveLimitations[user])
+         || GetMoveEffect(attack) != EFFECT_HIT || GetBattleMovePriority(user, bp->ability, attack) != 0)
+            continue;
+        u32 damage = AI_GetDamage(user, foe, i, AI_ATTACKING, gAiLogicData);
+        bool32 physical = GetMoveCategory(attack) == DAMAGE_CATEGORY_PHYSICAL;
+        u32 base = physical ? bp->attack : bp->spAttack;
+        u32 projected = physical ? next.attack : next.spAttack;
+        nowKO |= damage >= gBattleMons[foe].hp;
+        laterKO |= damage * projected >= gBattleMons[foe].hp * max(1u, base);
+    }
+    if (nowKO && !laterKO && first)
+        return -1;
+    if (laterKO && !nowKO && speed != other && ((speed > other) != room))
+        return 1;
+    return 0;
+}
+
 bool32 ShouldRecover(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, u32 healPercent)
 {
     u32 maxHP = gBattleMons[battlerAtk].maxHP;
@@ -4420,6 +4458,12 @@ bool32 ShouldRecover(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum 
 
     if (IsBattlerAtMaxHp(battlerAtk))
         return FALSE;
+    if (gAiLogicData->abilities[battlerAtk] == ABILITY_SHIELDS_DOWN && BattlerHasAi(battlerAtk))
+    {
+        s32 race = ShieldsRecovery(battlerAtk, battlerDef, healAmount, aiIsFaster);
+        if (race)
+            return race > 0;
+    }
     if (RecoveryEnablesWinning1v1(battlerAtk, battlerDef, move, aiIsFaster, healAmount))
         return TRUE;
     return FALSE;

@@ -1534,14 +1534,11 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_SHIELDS_DOWN] =
     {
         .name = _("Shields Down"),
-        .description = COMPOUND_STRING("Shell breaks at half HP."),
+        .description = COMPOUND_STRING("Changes mode at half HP."),
         .aiRating = 6,
-        .cantBeCopied = TRUE,
         .cantBeSwapped = TRUE,
-        .cantBeTraced = TRUE,
         .cantBeSuppressed = TRUE,
         .cantBeOverwritten = TRUE,
-        .failsOnImposter = TRUE,
     },
 
     [ABILITY_STAKEOUT] =

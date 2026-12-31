@@ -4591,8 +4591,8 @@ u32 IsLeafGuardProtected(enum BattlerId battler, enum Ability ability)
 
 bool32 IsShieldsDownProtected(enum BattlerId battler, enum Ability ability)
 {
-    return (ability == ABILITY_SHIELDS_DOWN
-            && GetFormIdFromFormSpeciesId(gBattleMons[battler].species) < GetFormIdFromFormSpeciesId(SPECIES_MINIOR_CORE_RED)); // Minior is not in core form
+    enum ShieldsDownMode mode = GetShieldsDownMode(battler, ability);
+    return mode == SHIELDS_METEOR || mode == SHIELDS_FIXED_METEOR;
 }
 
 u32 IsAbilityStatusProtected(enum BattlerId battler, enum Ability ability)
@@ -9012,7 +9012,8 @@ void BS_UpdateDynamax(void)
     {
         struct BattlePokemon *active = &gBattleMons[battler];
         bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
-        if (active->volatiles.transformed || active->ability == ABILITY_STANCE_CHANGE || IsHpModeAbility(active->ability)
+        if (active->volatiles.transformed || active->ability == ABILITY_STANCE_CHANGE || active->ability == ABILITY_SHIELDS_DOWN
+         || IsHpModeAbility(active->ability)
          || GetVirtualModeAbility(battler) != ABILITY_NONE)
         {
             // Neither snapshots nor live mode views can be reconstructed

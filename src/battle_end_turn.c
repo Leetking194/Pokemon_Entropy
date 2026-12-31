@@ -3,6 +3,7 @@
 #include "battle_hold_effects.h"
 #include "battle_setup.h"
 #include "battle_util.h"
+#include "battle_script_commands.h"
 #include "battle_controllers.h"
 #include "battle_ai_record.h"
 #include "battle_stat_change.h"
@@ -953,6 +954,7 @@ static bool32 HandleEndTurnYawn(struct BattleCalcValues *cv, enum BattlerId batt
          && !(gBattleMons[battler].status1 & STATUS1_ANY)
          && ability != ABILITY_VITAL_SPIRIT
          && ability != ABILITY_INSOMNIA
+         && !IsShieldsDownProtected(battler, ability)
          && !UproarWakeUpCheck(battler)
          && !IsLeafGuardProtected(battler, ability))
         {
@@ -1416,11 +1418,16 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
 
     enum Ability ability = cv->abilities[battler];
 
+    if (TryShieldsDownTransition(battler, ability, FALSE))
+        return TRUE;
+
     if (TryBattleFormChange(battler, FORM_CHANGE_BATTLE_TURN_END, ability)
         || (ability != ABILITY_ZEN_MODE && ability != ABILITY_RAGE_MODE
          && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END, ability)))
     {
         gBattleScripting.battler = battler;
+        if (ability == ABILITY_SHIELDS_DOWN)
+            gBattleStruct->publicShieldsDown[battler] = GetShieldsDownMode(battler, ability);
         gBattleScripting.abilityPopupOverwrite = ability; // To prevent the new form's ability from pop up
         switch (ability)
         {

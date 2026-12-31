@@ -7,6 +7,26 @@
 #include "constants/hold_effects.h"
 #include "constants/battle_stat_change.h"
 
+enum ShieldsDownMode
+{
+    SHIELDS_NONE,
+    SHIELDS_PENDING,
+    SHIELDS_METEOR,
+    SHIELDS_CORE,
+    SHIELDS_FIXED_METEOR,
+    SHIELDS_FIXED_CORE,
+    SHIELDS_FIXED_PROVISIONAL,
+};
+
+void BeginShieldsDownEntry(enum BattlerId battler, enum Ability ability);
+enum ShieldsDownMode ProjectShieldsDown(enum BattlerId battler, enum Ability ability, u32 settledHP, struct BattlePokemon *out);
+bool32 ProjectEntryMode(struct BattlePokemon *bp, struct Pokemon *mon, enum Ability ability);
+void ClearShieldsDown(enum BattlerId battler);
+enum ShieldsDownMode GetShieldsDownMode(enum BattlerId battler, enum Ability ability);
+bool32 TryShieldsDownTransition(enum BattlerId battler, enum Ability ability, bool32 entry);
+u32 GetShieldsDownSpeedBonus(u32 bst);
+u32 CalculateShieldsDownStat(struct Pokemon *mon, enum Species species, enum Stat stat, bool32 core);
+
 enum Stance
 {
     STANCE_SHIELD,

@@ -2698,6 +2698,18 @@ BattleScript_ZenMode::
 	handleformchange BS_SCRIPTING, 1
 	goto BattleScript_HpModeMessage
 
+BattleScript_EnteredMeteor::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_ENTEREDMETEOR
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
+BattleScript_EnteredCore::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_ENTEREDCORE
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
 BattleScript_BladeStance::
 	call BattleScript_AbilityPopUpScripting
 	printstring STRINGID_BLADESTANCE

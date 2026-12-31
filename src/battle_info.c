@@ -456,6 +456,26 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Blade Stance"),
         COMPOUND_STRING("Swaps base Atk and Def, and base Sp. Atk and Sp. Def.")
     },
+    [INFO_SHIELDS_METEOR] =
+    {
+        COMPOUND_STRING("Meteor Mode"),
+        COMPOUND_STRING("Uses original base stats and prevents new major status conditions.")
+    },
+    [INFO_SHIELDS_CORE] =
+    {
+        COMPOUND_STRING("Core Mode"),
+        COMPOUND_STRING("Swaps offensive and defensive base stats and increases base Speed.")
+    },
+    [INFO_SHIELDS_FIXED_METEOR] =
+    {
+        COMPOUND_STRING("Meteor Mode (Copied)"),
+        COMPOUND_STRING("Retains copied Meteor stats and status protection.")
+    },
+    [INFO_SHIELDS_FIXED_CORE] =
+    {
+        COMPOUND_STRING("Core Mode (Copied)"),
+        COMPOUND_STRING("Retains copied Core stats without further transformations.")
+    },
     [INFO_COPIED_ZEN] =
     {
         COMPOUND_STRING("Zen Mode (Copied)"),
@@ -2702,6 +2722,26 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
     TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    enum ShieldsDownMode shell = BattleInfo_IsLocalBattler(battler)
+        ? GetShieldsDownMode(battler, InspectBattlerEffects(battler).ability)
+        : gBattleStruct->publicShieldsDown[battler];
+    switch (shell)
+    {
+    case SHIELDS_METEOR:
+        TryAddActiveStatus(INFO_SHIELDS_METEOR, TRUE, side);
+        break;
+    case SHIELDS_CORE:
+        TryAddActiveStatus(INFO_SHIELDS_CORE, TRUE, side);
+        break;
+    case SHIELDS_FIXED_METEOR:
+        TryAddActiveStatus(INFO_SHIELDS_FIXED_METEOR, TRUE, side);
+        break;
+    case SHIELDS_FIXED_CORE:
+        TryAddActiveStatus(INFO_SHIELDS_FIXED_CORE, TRUE, side);
+        break;
+    default:
+        break;
+    }
     enum PublicStance stance = gBattleStruct->publicStance[battler];
     if (BattleInfo_IsLocalBattler(battler))
     {
@@ -4776,6 +4816,31 @@ struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
 #if TESTING
 // Sample the actual composed row. Zero means absent, one means untimed,
 // otherwise return remaining * 10 + total. Reject duplicates and missing text.
+bool32 ShieldsLabelsFit(void);
+bool32 ShieldsLabelsFit(void)
+{
+    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_SHIELDS_FIXED_CORE; i++)
+    {
+        const struct BattleInfoEffectData *data = &sBattleInfoEffects[i];
+        if (GetStringWidth(FONT_SHORT_NARROWER, data->name, 0) > B_INFO_DETAIL_EFFECTS_WIN_W * 8 - 10)
+            return FALSE;
+        u8 buf[256];
+        u32 font = FONT_SMALL_NARROWER;
+        u32 width = B_INFO_DETAIL_DESC_WIN_W * 8 - 6;
+        u32 height = GetFontAttribute(font, FONTATTR_MAX_LETTER_HEIGHT) + GetFontAttribute(font, FONTATTR_LINE_SPACING);
+        u32 lines = (B_INFO_DETAIL_DESC_WIN_H * 8 - 3) / height;
+        StringCopy(buf, data->description);
+        BreakStringAutomatic(buf, width, lines, font, HIDE_SCROLL_PROMPT);
+        u32 used = 1;
+        for (const u8 *it = buf; *it != EOS; it++)
+            if (*it == CHAR_NEWLINE)
+                used++;
+        if (used > lines || GetStringWidth(font, buf, 0) > width)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 u32 SampleBattleInfoEffect(enum BattlerId battler, enum BattleInfoLabels label);
 u32 SampleBattleInfoEffect(enum BattlerId battler, enum BattleInfoLabels label)
 {

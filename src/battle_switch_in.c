@@ -31,7 +31,11 @@ bool32 DoSwitchInEvents(void)
     {
     case SWITCH_IN_EVENTS_ORDER_BY_SPEED:
         for (enum BattlerId i = 0; i < gBattlersCount; i++)
+        {
             gBattlersBySpeed[i] = i;
+            if (gBattleStruct->battlerState[i].switchIn && IsBattlerAlive(i))
+                BeginShieldsDownEntry(i, calcValues.abilities[i]);
+        }
         SortBattlersBySpeed(gBattlersBySpeed, FALSE);
         SortBattlersByRawSpeed(gBattlersByRawSpeed);
         gBattleStruct->battlersSorted = TRUE;

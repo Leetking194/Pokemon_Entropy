@@ -2996,6 +2996,16 @@ bool32 TryUpdateForecast(enum BattlerId battler)
 static bool32 UsesVirtualIceFace(enum Species species);
 static const u8 *UpdateVirtualIceFace(enum BattlerId battler, bool32 broken);
 
+enum
+{
+    SHIELDS_EXCHANGED_SPEED = 1,
+    SHIELDS_ANNOUNCE_CORE = 2,
+    SHIELDS_NATIVE_REFRESH = 4,
+};
+
+static void AcquireShieldsDown(enum BattlerId battler);
+static void SetShieldsDownStats(enum BattlerId battler, bool32 core);
+
 u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum Ability ability, enum Move move, bool32 shouldAbilityTrigger)
 {
     u32 effect = 0;
@@ -3051,6 +3061,30 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         gBattleScripting.battler = battler;
         switch (gLastUsedAbility)
         {
+        case ABILITY_SHIELDS_DOWN:
+            if (gBattleStruct->shieldsFlags[battler] & SHIELDS_ANNOUNCE_CORE)
+            {
+                gBattleStruct->shieldsFlags[battler] &= ~SHIELDS_ANNOUNCE_CORE;
+                gBattleStruct->publicShieldsDown[battler] = SHIELDS_CORE;
+                BattleScriptCall(BattleScript_EnteredCore);
+                effect++;
+            }
+            else if (gBattleStruct->shieldsFlags[battler] & SHIELDS_NATIVE_REFRESH)
+            {
+                gBattleStruct->shieldsFlags[battler] &= ~SHIELDS_NATIVE_REFRESH;
+                if (gBattleMons[battler].volatiles.transformed)
+                {
+                    BattleScriptCall(BattleScript_CopiedNativeStance);
+                    effect++;
+                }
+                else if (TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_SEND_OUT, ABILITY_SHIELDS_DOWN))
+                {
+                    gBattleStruct->publicShieldsDown[battler] = GetShieldsDownMode(battler, ABILITY_SHIELDS_DOWN);
+                    BattleScriptCall(BattleScript_BattlerFormChange);
+                    effect++;
+                }
+            }
+            break;
         case ABILITY_STANCE_CHANGE:
             if (gBattleStruct->stance[battler] == STANCE_PENDING_NATIVE_RESET)
             {
@@ -3563,10 +3597,13 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         }
         break;
     case ABILITYEFFECT_SWITCH_IN_FORM_CHANGE:
-        if (shouldAbilityTrigger && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_SEND_OUT, ability))
+        if (shouldAbilityTrigger && TryShieldsDownTransition(battler, ability, TRUE))
+            effect++;
+        else if (shouldAbilityTrigger && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_SEND_OUT, ability))
         {
             gBattleScripting.battler = battler;
-            // To prevent the new form's ability from pop up
+            if (ability == ABILITY_SHIELDS_DOWN)
+                gBattleStruct->publicShieldsDown[battler] = GetShieldsDownMode(battler, ability);
             gBattleScripting.abilityPopupOverwrite = ability;
             BattleScriptCall(BattleScript_BattlerFormChange);
             effect++;
@@ -5195,6 +5232,13 @@ void OverwriteBattlerAbility(enum BattlerId battler, enum Ability ability)
     if (oldAbility != ability)
         gBattleStruct->publicStance[battler] = ability == ABILITY_STANCE_CHANGE
             ? PUBLIC_STANCE_SHIELD : PUBLIC_STANCE_UNKNOWN;
+    if (oldAbility != ability && ability == ABILITY_SHIELDS_DOWN)
+    {
+        AcquireShieldsDown(battler);
+        gBattleStruct->publicShieldsDown[battler] = GetShieldsDownMode(battler, ability);
+    }
+    else if (oldAbility != ability)
+        gBattleStruct->publicShieldsDown[battler] = SHIELDS_NONE;
     gBattleMons[battler].ability = gBattleMons[battler].volatiles.overwrittenAbility = ability;
     UpdateTruantToggleForAbilityChange(battler, oldAbility);
 }
@@ -5725,6 +5769,8 @@ bool32 CanSetNonVolatileStatus(enum BattlerId battlerAtk, enum BattlerId battler
     }
     else if (IsShieldsDownProtected(battlerDef, abilityDef))
     {
+        if (option == RUN_SCRIPT)
+            gBattleStruct->publicShieldsDown[battlerDef] = GetShieldsDownMode(battlerDef, abilityDef);
         abilityAffected = TRUE;
         battleScript = BattleScript_AbilityProtectedTarget;
     }
@@ -9166,7 +9212,8 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
 
         // Form copies reset split flags and load unswapped natural stats.
         // Preserve independent replacements across native and virtual routes.
-        if (stanceChange || oldAbility == ABILITY_STANCE_CHANGE || bp->ability == ABILITY_STANCE_CHANGE || mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
+        if (stanceChange || oldAbility == ABILITY_STANCE_CHANGE || bp->ability == ABILITY_STANCE_CHANGE
+         || oldAbility == ABILITY_SHIELDS_DOWN || bp->ability == ABILITY_SHIELDS_DOWN || mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
          || IsHpModeAbility(bp->ability) || IsHpModeAbility(ability))
         {
             bp->splitAttack = splitAtk;
@@ -9188,6 +9235,23 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
                 bp->spDefense = spDef;
             if (bp->volatiles.speedSwapped)
                 bp->speed = speed;
+        }
+
+        if (method == FORM_CHANGE_BATTLE_MEGA_EVOLUTION_ITEM || method == FORM_CHANGE_BATTLE_MEGA_EVOLUTION_MOVE)
+        {
+            ClearShieldsDown(battler);
+            if (bp->ability == ABILITY_SHIELDS_DOWN)
+                AcquireShieldsDown(battler);
+        }
+        else if (oldAbility == ABILITY_SHIELDS_DOWN)
+        {
+            bp->ability = oldAbility;
+            if (oldTypes[0] != GetSpeciesType(currentSpecies, 0) || oldTypes[1] != GetSpeciesType(currentSpecies, 1))
+                memcpy(bp->types, oldTypes, sizeof(oldTypes));
+            else
+                bp->types[2] = addedType;
+            if (gBattleStruct->shieldsDown[battler] == SHIELDS_CORE)
+                SetShieldsDownStats(battler, TRUE);
         }
 
         // A retained mode is continuous. Rebase only its stats. Restore the
@@ -10164,6 +10228,236 @@ static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 
     return value;
 }
 
+u32 GetShieldsDownSpeedBonus(u32 bst)
+{
+    static const u16 curve[][2] = {
+        {200, 130}, {250, 115}, {300, 100}, {350, 85}, {400, 70},
+        {440, 60}, {450, 58}, {480, 50}, {500, 45}, {550, 35},
+        {600, 25}, {650, 15}, {700, 8}, {750, 5},
+    };
+    if (bst <= curve[0][0])
+        return curve[0][1];
+    for (u32 i = 1; i < ARRAY_COUNT(curve); i++)
+    {
+        u32 left = curve[i-1][0], right = curve[i][0];
+        if (bst <= right)
+        {
+            // Round the positive interpolant, including ties on a falling slope.
+            u32 span = right - left;
+            return ((right - bst) * curve[i-1][1] + (bst - left) * curve[i][1] + span / 2) / span;
+        }
+    }
+    return curve[ARRAY_COUNT(curve)-1][1];
+}
+
+// Universal non-HP stats only. Native Minior uses its actual form table.
+u32 CalculateShieldsDownStat(struct Pokemon *mon, enum Species species, enum Stat stat, bool32 core)
+{
+    enum Stat source = stat;
+    if (core)
+    {
+        switch (stat)
+        {
+        case STAT_ATK: source = STAT_DEF; break;
+        case STAT_DEF: source = STAT_ATK; break;
+        case STAT_SPATK: source = STAT_SPDEF; break;
+        case STAT_SPDEF: source = STAT_SPATK; break;
+        default: break;
+        }
+    }
+    u32 base = GetSpeciesBaseStat(species, source);
+    if (core && stat == STAT_SPEED)
+        base += GetShieldsDownSpeedBonus(GetSpeciesBaseStatTotal(species));
+    return CalculateBattleStatFromBase(mon, stat, base);
+}
+
+void ClearShieldsDown(enum BattlerId battler)
+{
+    gBattleStruct->publicShieldsDown[battler] = SHIELDS_NONE;
+    gBattleStruct->shieldsDown[battler] = SHIELDS_NONE;
+    gBattleStruct->shieldsDonor[battler] = (struct ShieldsDonor){0};
+    gBattleStruct->shieldsFlags[battler] = 0;
+}
+
+void BeginShieldsDownEntry(enum BattlerId battler, enum Ability ability)
+{
+    if (ability == ABILITY_SHIELDS_DOWN && gBattleStruct->shieldsDown[battler] == SHIELDS_NONE
+     && !gBattleMons[battler].volatiles.transformed && GetBaseSpecies(gBattleMons[battler].species) != SPECIES_MINIOR)
+        gBattleStruct->shieldsDown[battler] = SHIELDS_PENDING;
+}
+
+// Never derive immunity from HP. The actual shell is authoritative only for Minior.
+enum ShieldsDownMode GetShieldsDownMode(enum BattlerId battler, enum Ability ability)
+{
+    if (ability != ABILITY_SHIELDS_DOWN)
+        return SHIELDS_NONE;
+    const struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!bp->volatiles.transformed && GetBaseSpecies(bp->species) == SPECIES_MINIOR)
+        return GetFormIdFromFormSpeciesId(bp->species) < GetFormIdFromFormSpeciesId(SPECIES_MINIOR_CORE_RED)
+            ? SHIELDS_METEOR : SHIELDS_CORE;
+    return gBattleStruct->shieldsDown[battler];
+}
+
+static enum Species ShieldsSpecies(enum Species species)
+{
+    return gSpeciesInfo[species].isGigantamax ? GetBaseSpecies(species) : species;
+}
+
+static enum Species MiniorDistribution(enum Species species, bool32 core)
+{
+    u32 color = GetFormIdFromFormSpeciesId(species) % 7;
+    if (core)
+        return SPECIES_MINIOR_CORE_RED + color;
+    return color ? SPECIES_MINIOR_METEOR_ORANGE + color - 1 : SPECIES_MINIOR_METEOR_RED;
+}
+
+static bool32 UpdateCopiedMinior(enum BattlerId battler, bool32 core)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    enum Species species = MiniorDistribution(bp->species, core);
+    if (species == bp->species)
+        return FALSE;
+    bp->species = species;
+    gBattleSpritesDataPtr->battlerData[battler].transformSpecies = species;
+    return TRUE;
+}
+
+static u32 ShieldValue(enum BattlerId battler, enum Stat stat, bool32 core, u32 slot)
+{
+    const struct BattlePokemon *bp = &gBattleMons[battler];
+    if (bp->volatiles.transformed)
+        return gBattleStruct->shieldsDonor[battler].stats[core][slot];
+    if (GetBaseSpecies(bp->species) == SPECIES_MINIOR)
+        return CalculateShieldsDownStat(GetBattlerMon(battler), MiniorDistribution(bp->species, core), stat, FALSE);
+    return CalculateShieldsDownStat(GetBattlerMon(battler), ShieldsSpecies(bp->species), stat, core);
+}
+
+static void ComposeShieldStats(enum BattlerId battler, bool32 core, struct BattlePokemon *bp)
+{
+    const struct BattlerState *state = &gBattleStruct->battlerState[battler];
+    bool32 trick = bp->volatiles.powerTrick;
+    // Split ownership is logical. Direct each result to its current physical slot.
+    if (!bp->splitAttack)
+        *(trick ? &bp->defense : &bp->attack) = ShieldValue(battler, STAT_ATK, core, 0);
+    if (!bp->splitDefense)
+        *(trick ? &bp->attack : &bp->defense) = ShieldValue(battler, STAT_DEF, core, 1);
+    if (!state->powerSplit)
+        bp->spAttack = ShieldValue(battler, STAT_SPATK, core, 2);
+    if (!state->guardSplit)
+        bp->spDefense = ShieldValue(battler, STAT_SPDEF, core, 3);
+    if (!bp->volatiles.speedSwapped)
+        bp->speed = ShieldValue(battler, STAT_SPEED, core, 4);
+}
+
+static void SetShieldsDownStats(enum BattlerId battler, bool32 core)
+{
+    ComposeShieldStats(battler, core, &gBattleMons[battler]);
+}
+
+// Own active occupant only. Fixed and provisional copies keep their live replacements.
+enum ShieldsDownMode ProjectShieldsDown(enum BattlerId battler, enum Ability ability, u32 settledHP, struct BattlePokemon *out)
+{
+    if (battler >= gBattlersCount || !settledHP || !gBattleMons[battler].hp || !gBattleMons[battler].maxHP)
+        return SHIELDS_NONE;
+    *out = gBattleMons[battler];
+    enum ShieldsDownMode old = GetShieldsDownMode(battler, ability);
+    if (old != SHIELDS_METEOR && old != SHIELDS_CORE)
+        return old;
+    bool32 core = 2u * settledHP <= out->maxHP;
+    enum ShieldsDownMode next = core ? SHIELDS_CORE : SHIELDS_METEOR;
+    if (old != next)
+    {
+        ComposeShieldStats(battler, core, out);
+        if (GetBaseSpecies(out->species) == SPECIES_MINIOR)
+            out->species = MiniorDistribution(out->species, core);
+    }
+    return next;
+}
+
+// Fresh party candidates have no outgoing occupant's replacements or snapshot.
+bool32 ProjectEntryMode(struct BattlePokemon *bp, struct Pokemon *mon, enum Ability ability)
+{
+    if (ability != ABILITY_SHIELDS_DOWN)
+        return ProjectFreshHpMode(bp, mon, ability);
+    if (!bp->hp || !bp->maxHP)
+        return FALSE;
+    bool32 core = 2u * bp->hp <= bp->maxHP;
+    enum Species species = ShieldsSpecies(bp->species);
+    if (GetBaseSpecies(species) == SPECIES_MINIOR)
+    {
+        bp->species = species = MiniorDistribution(species, core);
+        core = FALSE;
+    }
+    bp->attack = CalculateShieldsDownStat(mon, species, STAT_ATK, core);
+    bp->defense = CalculateShieldsDownStat(mon, species, STAT_DEF, core);
+    bp->spAttack = CalculateShieldsDownStat(mon, species, STAT_SPATK, core);
+    bp->spDefense = CalculateShieldsDownStat(mon, species, STAT_SPDEF, core);
+    bp->speed = CalculateShieldsDownStat(mon, species, STAT_SPEED, core);
+    return TRUE;
+}
+
+static void AcquireShieldsDown(enum BattlerId battler)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!bp->hp || !bp->maxHP)
+        return;
+    bool32 native = GetBaseSpecies(bp->species) == SPECIES_MINIOR;
+    bool32 core = 2u * bp->hp <= bp->maxHP;
+    if (native && !bp->volatiles.transformed)
+    {
+        gBattleStruct->shieldsFlags[battler] |= SHIELDS_NATIVE_REFRESH;
+        return;
+    }
+    if (bp->volatiles.transformed)
+    {
+        if (!gBattleStruct->stanceSnapshot[battler].valid)
+            return;
+        ActivateCopiedStance(battler);
+        if (gBattleStruct->shieldsFlags[battler] & SHIELDS_EXCHANGED_SPEED)
+            bp->volatiles.speedSwapped = TRUE;
+    }
+    gBattleStruct->shieldsDown[battler] = core ? SHIELDS_CORE : SHIELDS_METEOR;
+    if (core || bp->volatiles.transformed)
+        SetShieldsDownStats(battler, core);
+    if (native)
+    {
+        if (UpdateCopiedMinior(battler, core))
+            gBattleStruct->shieldsFlags[battler] |= SHIELDS_NATIVE_REFRESH;
+    }
+    else if (core)
+        gBattleStruct->shieldsFlags[battler] |= SHIELDS_ANNOUNCE_CORE;
+}
+
+bool32 TryShieldsDownTransition(enum BattlerId battler, enum Ability ability, bool32 entry)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (ability != ABILITY_SHIELDS_DOWN || !IsBattlerAlive(battler) || !bp->maxHP
+     || (!bp->volatiles.transformed && GetBaseSpecies(bp->species) == SPECIES_MINIOR))
+        return FALSE;
+
+    enum ShieldsDownMode old = gBattleStruct->shieldsDown[battler];
+    if (entry ? old != SHIELDS_PENDING : (old != SHIELDS_METEOR && old != SHIELDS_CORE))
+        return FALSE;
+    bool32 core = 2u * bp->hp <= bp->maxHP;
+    enum ShieldsDownMode next = core ? SHIELDS_CORE : SHIELDS_METEOR;
+    if (old == next)
+        return FALSE;
+    gBattleStruct->shieldsDown[battler] = next;
+    if (entry && !core)
+        return FALSE; // Already using the original distribution.
+    gBattleStruct->publicShieldsDown[battler] = next;
+    SetShieldsDownStats(battler, core);
+    gBattleScripting.battler = battler;
+    if (bp->volatiles.transformed && GetBaseSpecies(bp->species) == SPECIES_MINIOR)
+    {
+        UpdateCopiedMinior(battler, core);
+        BattleScriptCall(BattleScript_CopiedNativeStance);
+    }
+    else
+        BattleScriptCall(core ? BattleScript_EnteredCore : BattleScript_EnteredMeteor);
+    return TRUE;
+}
+
 enum Stance GetMoveStance(enum Move move)
 {
     switch (move)
@@ -10320,6 +10614,38 @@ void CopyStanceSnapshot(enum BattlerId user, enum BattlerId donor)
         copy->splitDefense = target->splitDefense;
         copy->powerSplit = gBattleStruct->battlerState[donor].powerSplit;
         copy->guardSplit = gBattleStruct->battlerState[donor].guardSplit;
+    }
+    // Use the successful Transform boundary even if Shields Down is acquired later.
+    ClearShieldsDown(user);
+    enum ShieldsDownMode known = gBattleStruct->publicShieldsDown[donor];
+    if (known == SHIELDS_CORE || known == SHIELDS_FIXED_CORE)
+        gBattleStruct->publicShieldsDown[user] = SHIELDS_FIXED_CORE;
+    else if (known == SHIELDS_METEOR || known == SHIELDS_FIXED_METEOR)
+        gBattleStruct->publicShieldsDown[user] = SHIELDS_FIXED_METEOR;
+    if (target->volatiles.transformed)
+        gBattleStruct->shieldsDonor[user] = gBattleStruct->shieldsDonor[donor];
+    else
+    {
+        struct Pokemon *mon = GetBattlerMon(donor);
+        enum Species species = ShieldsSpecies(target->species);
+        bool32 native = GetBaseSpecies(species) == SPECIES_MINIOR;
+        for (u32 core = 0; core < 2; core++)
+        {
+            enum Species source = native ? MiniorDistribution(species, core) : species;
+            for (u32 i = 0; i < 5; i++)
+                gBattleStruct->shieldsDonor[user].stats[core][i] =
+                    CalculateShieldsDownStat(mon, source, i == 4 ? STAT_SPEED : slots[i], core && !native);
+        }
+    }
+    if (target->volatiles.speedSwapped || (gBattleStruct->shieldsFlags[donor] & SHIELDS_EXCHANGED_SPEED))
+        gBattleStruct->shieldsFlags[user] |= SHIELDS_EXCHANGED_SPEED;
+    if (GetBattlerAbility(donor) == ABILITY_SHIELDS_DOWN)
+    {
+        enum ShieldsDownMode mode = GetShieldsDownMode(donor, ABILITY_SHIELDS_DOWN);
+        gBattleStruct->shieldsDown[user] = mode == SHIELDS_CORE || mode == SHIELDS_FIXED_CORE ? SHIELDS_FIXED_CORE
+            : mode == SHIELDS_METEOR || mode == SHIELDS_FIXED_METEOR ? SHIELDS_FIXED_METEOR : SHIELDS_FIXED_PROVISIONAL;
+        ActivateCopiedStance(user);
+        gBattleMons[user].volatiles.speedSwapped = !!(gBattleStruct->shieldsFlags[user] & SHIELDS_EXCHANGED_SPEED);
     }
     if (GetBattlerAbility(donor) == ABILITY_STANCE_CHANGE)
     {

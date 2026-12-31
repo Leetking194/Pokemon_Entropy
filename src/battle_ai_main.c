@@ -758,7 +758,12 @@ void SetBattlerAiData(enum BattlerId battler, struct AiLogicData *aiData)
     enum Ability ability;
     enum HoldEffect holdEffect;
 
-    ability = aiData->abilities[battler] = AI_DecideKnownAbilityForTurn(battler);
+    ability = AI_DecideKnownAbilityForTurn(battler);
+    // A guessed or observed ability alone cannot establish the protected mode.
+    if (ability == ABILITY_SHIELDS_DOWN && !BattlerHasAi(battler)
+     && gBattleStruct->publicShieldsDown[battler] == SHIELDS_NONE)
+        ability = ABILITY_NONE;
+    aiData->abilities[battler] = ability;
     aiData->items[battler] = gBattleMons[battler].item;
     holdEffect = aiData->holdEffects[battler] = AI_DecideHoldEffectForTurn(battler);
     aiData->lastUsedMove[battler] = (gLastMoves[battler] == MOVE_UNAVAILABLE) ? MOVE_NONE : gLastMoves[battler];
@@ -1416,6 +1421,13 @@ void BattleAI_DoAIProcessing_PredictedSwitchin(struct AiThinkingStruct *aiThink,
 
 // AI Score Functions
 // AI_FLAG_CHECK_BAD_MOVE - decreases move scores
+static bool32 AiSeesShell(enum BattlerId user, enum BattlerId recipient)
+{
+    enum ShieldsDownMode known = GetBattlerSide(recipient) == GetBattlerSide(user) && BattlerHasAi(recipient)
+        ? GetShieldsDownMode(recipient, gAiLogicData->abilities[recipient]) : gBattleStruct->publicShieldsDown[recipient];
+    return known == SHIELDS_METEOR || known == SHIELDS_FIXED_METEOR;
+}
+
 static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, s32 score)
 {
     if (IsTargetingPartner(battlerAtk, battlerDef))
@@ -1605,10 +1617,6 @@ static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef,
             break;
         case ABILITY_COMATOSE:
             if (IsNonVolatileStatusMove(move))
-                RETURN_SCORE_MINUS(10);
-            break;
-        case ABILITY_SHIELDS_DOWN:
-            if (IsShieldsDownProtected(battlerAtk, aiData->abilities[battlerAtk]) && IsNonVolatileStatusMove(move))
                 RETURN_SCORE_MINUS(10);
             break;
         case ABILITY_LEAF_GUARD:
@@ -1980,6 +1988,8 @@ static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef,
             ADJUST_SCORE(-10);
         break;
     case EFFECT_NON_VOLATILE_STATUS:
+        if (AiSeesShell(battlerAtk, battlerDef))
+            RETURN_SCORE_MINUS(10);
         if (DoesPartnerHaveSameMoveEffect(GetPartnerBattler(battlerAtk), battlerDef, move, aiData->partnerMove))
             ADJUST_SCORE(-10);
         break;
@@ -2376,6 +2386,8 @@ static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef,
             ADJUST_SCORE(-10);
         break;
     case EFFECT_REST:
+        if (AiSeesShell(battlerAtk, battlerAtk))
+            RETURN_SCORE_MINUS(10);
         if (!CanBeSlept(battlerAtk, battlerAtk, aiData->abilities[battlerAtk], NOT_BLOCKED_BY_SLEEP_CLAUSE))
             ADJUST_SCORE(-10);
         [[fallthrough]];
@@ -2704,6 +2716,8 @@ static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef,
             ADJUST_SCORE(-10);
         break;
     case EFFECT_YAWN:
+        if (AiSeesShell(battlerAtk, battlerDef))
+            RETURN_SCORE_MINUS(10);
         if (gBattleMons[battlerDef].volatiles.yawn)
             ADJUST_SCORE(-10);
         else if ((aiData->holdEffects[battlerDef] == HOLD_EFFECT_FLAME_ORB && CanBeBurned(battlerDef, battlerDef, abilityDef))
@@ -3145,6 +3159,8 @@ static s32 AI_CheckBadMove(enum BattlerId battlerAtk, enum BattlerId battlerDef,
             ADJUST_SCORE(-10);
         break;
     case EFFECT_DARK_VOID:
+        if (AiSeesShell(battlerAtk, battlerDef))
+            RETURN_SCORE_MINUS(10);
         if (GetConfig(B_DARK_VOID_FAIL) >= GEN_7 && gBattleMons[battlerAtk].species != SPECIES_DARKRAI)
             ADJUST_SCORE(-10);
         break;
