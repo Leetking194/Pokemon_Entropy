@@ -60,9 +60,26 @@ ROM size where relevant. Only report tests as passing after executing them
 successfully. Leave manual emulator testing to the project director.
 
 Before large builds check free bytes and inodes on the project filesystem
-and /tmp, available RAM and swap. Prefer fresh isolated project workspaces
-and project-local TMPDIR. Preserve existing builds, archives and failure
-evidence. Do not clean or relocate them without director approval.
+and /tmp, available RAM and swap. Use an external project-local TMPDIR.
+Preserve existing work until retirement is explicitly authorized.
+
+### Reusable builds
+
+- Target two persistent complete source trees including the main repository.
+  Use a third only for reliable configuration isolation. Four total during QA
+  or release validation is the normal maximum. Document technical reasons for
+  extra trees and explain budget overruns before expanding. Reuse workspaces
+  across assignments and abilities.
+- Prefer incremental Make builds on a dedicated branch. Keep TEST=1 and
+  TEST=0 objects separate. Serialize shared generators and reuse assets only
+  with matching inputs and tools. Isolate QA overlays from production.
+  Check source hashes, modes, generated dependencies, configuration, flags
+  and toolchain. Use fresh outputs on uncertainty or incompatible changes.
+- Freeze compact checkpoints with Git identity or base plus patch and new
+  inputs, decisions, configuration, commands, test results and hashes.
+  Keep focused and historical checks during development. At closure require
+  complete regression, independent checks, AI timing, manual QA as applicable,
+  ABI, saves, production tables and clean production identity verification.
 
 ### Clean isolated builds
 
@@ -123,11 +140,10 @@ observation before moving on.
 
 ## Ability and gimmick QA
 
-- Use the verified external QA Builder v2.1 for A007. Keep v2, its
-  historical fixtures and outputs intact.
-  Read `~/projects/rom-builds/qa-builder-v2.1/README.txt`. Keep `a005.json` and
-  the validated A005 QA1 output intact. Prepare a separate external JSON
-  configuration for each new roster. From the verified project root run
+- Use the verified external QA Builder v2.1 for A007.
+  Read `~/projects/rom-builds/qa-builder-v2.1/README.txt`. Keep `a005.json`.
+  Prepare a separate external JSON configuration for each new roster.
+  From the verified project root run
   the following with `--check` first, then without it for an authorized
   build using a different fresh directory.
   `python3 -B ~/projects/rom-builds/qa-builder-v2.1/build-qa-v2.py CONFIG_JSON NEW_EXTERNAL_DIRECTORY`.
@@ -155,7 +171,7 @@ measurement limits and the separate GIM-001 doubles preview issue.
   From the verified repository root run `python3 ~/projects/rom-builds/gimmick-qa-v1/build-gimmick-qa.py NEW_EXTERNAL_DIRECTORY SPECIES_NAME=ABILITY_NAME`.
   Supply one pair per approved base form or omit pairs for just the gate changes.
   Use a fresh directory. The builder copies tracked working files without Git.
-- Preserve the build output and offset checks. Run `sha256sum -c qa.gba.sha256`
+- Record build hashes and offset checks. Run `sha256sum -c qa.gba.sha256`
   in the output directory. Verify the exact overrides and unchanged alternate
   forms. Never use a QA ROM as a production milestone.
 - Recheck key items, held items, form eligibility, selection priority and usage
@@ -215,38 +231,25 @@ The project director may approve or revise this roadmap.
   large operations. Review capacity first if C has less than 50 GB free.
   Linux space recovery does not guarantee Windows host recovery. WSL
   compaction requires separate director approval and manual execution.
-- Permanently preserve development reports, Git history, integrated milestone
-  ROMs and checksums, milestone QA ROMs and saves, final milestone regression
-  results, essential toolchain and build metadata and unique diagnostic evidence.
-  Keep all necessary uncommitted source recovery material until safely integrated.
-- Keep the latest two accepted complete environments and the active assignment
-  environment. Document any additional complete environment needed for a
-  specific unresolved dependency or investigation.
-- Prefer one fresh, isolated authoritative build environment per assignment.
-  Use bounded incremental diagnostics where practical. Avoid duplicating
-  entire source and object trees for each variation. Preserve decisive
-  before-and-after evidence. Never reduce source isolation, test reliability,
-  failure evidence or regression coverage to save space.
-- After each acceptance, review superseded environments promptly. Prepare
-  compact evidence, preferably on D in project storage, and exact nonoverlapping
-  retirement proposals. Do not retain or archive full historical builds by
-  default. Record paths, allocations, dependencies, verified hashes, replacement
-  mappings and recovery instructions. Distinguish historical citations from
-  active dependencies. Preserve patches, untracked contents, manifests, unique
-  fixtures and logs, and regression comparisons.
-- Before proposing retirement, reconstruct each source state in isolation from
-  its exact Git base, tracked patch, untracked inputs, modes and configuration.
-  Verify against the original input manifest and verify retained evidence and
-  path mappings. Matching source bytes alone cannot prove byte-identical
-  executables. Exclude unresolved states, dependencies and unique binaries.
-- Refresh and verify independent E backups at integrated milestones and before
-  major retirement. Verify required base objects, source inputs and recovery
-  dependencies. Prefer compact incremental supplements when the verified chain
-  supports them. Avoid routine full project archives and WSL exports. Never
-  overwrite a backup or remove the only verified recovery copy. Require E for
-  independent backup and retirement verification. Ordinary development may
-  proceed with E disconnected.
-- Never automatically delete or overwrite development evidence. Obtain explicit
-  director approval for each exact deletion set. Immediately before retirement,
-  revalidate sources, backups, hashes, paths, links and retained dependencies.
-  Stop on any drift.
+- Preserve published Git history, approved decisions, permanent tests, reports,
+  compact ledgers, manual results, milestone hashes, reusable tools, recovery
+  manifests and independent backups. Protect user and ambiguous saves. Keep
+  unintegrated source recoverable. Retain failure conditions, decisive excerpts,
+  correction and retest results instead of entire failed builds.
+- Keep the current validated development ROM and one validated rollback ROM
+  locally with sidecars. After validation, integration, independent milestone
+  preservation and publication, finalize compact evidence and propose obsolete
+  generated trees, QA and RC packages, confirmed disposable checkpoints and
+  recovery scratch for retirement. Keep historical environments only for a
+  documented dependency or unresolved defect. Prepare reusable slots for the
+  next ability after authorized retirement.
+- Verify independent E recovery at integration and before major retirement,
+  including source, history, milestone ROM, evidence and dependency mappings.
+  Prefer compact supplements. Do not overwrite backups. A verified recovery
+  path for completed milestones suffices for reproducible intermediates.
+  Exact historical objects and diagnostic binaries need not be recreated.
+  Ordinary development may proceed with E disconnected.
+- Never infer deletion permission. Obtain explicit director authorization
+  for exact nonoverlapping paths or a narrowly defined disposable workspace.
+  Recheck inventory, sizes, hashes, links, saves, preservation and dependencies
+  immediately before retirement. Stop on drift.
