@@ -3051,6 +3051,7 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
     ResetSplitStats(battlerLeavingField);
     gBattleStruct->stance[battlerLeavingField] = STANCE_SHIELD;
     gBattleStruct->publicStance[battlerLeavingField] = PUBLIC_STANCE_UNKNOWN;
+    gBattleStruct->school[battlerLeavingField] = (struct SchoolState){0};
     ClearShieldsDown(battlerLeavingField);
     gBattleStruct->stanceSnapshot[battlerLeavingField] = (struct StanceSnapshot){0};
     ResetVirtualModeState(battlerLeavingField);
@@ -3093,6 +3094,7 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
     ResetSplitStats(battlerLeavingField);
     gBattleStruct->stance[battlerLeavingField] = STANCE_SHIELD;
     gBattleStruct->publicStance[battlerLeavingField] = PUBLIC_STANCE_UNKNOWN;
+    gBattleStruct->school[battlerLeavingField] = (struct SchoolState){0};
     ClearShieldsDown(battlerLeavingField);
     gBattleStruct->stanceSnapshot[battlerLeavingField] = (struct StanceSnapshot){0};
     ResetVirtualModeState(battlerLeavingField);
@@ -5364,6 +5366,7 @@ static void HandleEndTurn_FinishBattle(void)
         RecordedBattle_SetPlaybackFinished();
         if (gTestRunnerEnabled)
             TestRunner_Battle_AfterLastTurn();
+        memset(gBattleStruct->school, 0, sizeof(gBattleStruct->school));
 
         // Set Battle Controllers to BATTLE_CONTROLLER_NONE
         for (enum BattlerId i = 0; i < MAX_BATTLERS_COUNT; i++)

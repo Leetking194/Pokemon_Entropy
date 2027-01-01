@@ -1418,7 +1418,7 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
 
     enum Ability ability = cv->abilities[battler];
 
-    if (TryShieldsDownTransition(battler, ability, FALSE))
+    if (TrySchoolingTransition(battler, ability, FALSE) || TryShieldsDownTransition(battler, ability, FALSE))
         return TRUE;
 
     if (TryBattleFormChange(battler, FORM_CHANGE_BATTLE_TURN_END, ability)

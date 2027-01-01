@@ -4408,17 +4408,51 @@ bool32 ShouldAbsorb(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum M
 
 // Only break a recovery decision on a changed KO race. The first incoming
 // hit always uses current stats. Exclude priority, unusual damage and ties.
-static s32 ShieldsRecovery(enum BattlerId user, enum BattlerId foe, u32 heal, bool32 first)
+static s32 ModeRecovery(enum BattlerId user, enum BattlerId foe, u32 heal, bool32 first)
 {
     const struct BattlePokemon *bp = &gBattleMons[user];
-    enum ShieldsDownMode mode = GetShieldsDownMode(user, ABILITY_SHIELDS_DOWN);
-    if (!heal || mode != SHIELDS_CORE || IsDoubleBattle())
+    bool32 school = gAiLogicData->abilities[user] == ABILITY_SCHOOLING;
+    if (!heal || IsDoubleBattle() || (!school && GetShieldsDownMode(user, ABILITY_SHIELDS_DOWN) != SHIELDS_CORE))
         return 0;
     u32 hit = GetBestDmgFromBattler(foe, user, AI_DEFENDING);
-    if (hit >= bp->hp || 2u * (bp->hp + heal - hit) <= bp->maxHP)
+    if (hit >= bp->hp || (!school && 2u * (bp->hp + heal - hit) <= bp->maxHP))
         return 0; // Preserve the existing emergency survival decision.
     struct BattlePokemon next;
-    if (ProjectShieldsDown(user, ABILITY_SHIELDS_DOWN, bp->hp + heal - hit, &next) != SHIELDS_METEOR)
+    if (school)
+    {
+        // Only an AI-controlled occupant can supply investment. Do not infer
+        // donor stats, or inspect the outgoing occupant during a party probe.
+        if (bp->volatiles.transformed || gAiLogicData->switchInCalc)
+            return 0;
+        u32 settled = bp->hp + heal - hit;
+        if (gBattleStruct->school[user].active)
+        {
+            // If recovery would preserve Schooling, compare the one credible
+            // no-heal transition. A faster Solo spread may still win the race.
+            if (4u * settled <= bp->maxHP || !ProjectSchooling(user, bp->hp - hit, &next))
+                return 0;
+            u32 speed = gAiLogicData->speedStats[user] * next.speed / max(1, bp->speed);
+            u32 other = gAiLogicData->speedStats[foe];
+            if (speed == other || ((speed > other) != !!(gFieldStatuses & STATUS_FIELD_TRICK_ROOM)))
+                return 0;
+            enum Move *known = GetMovesArray(foe);
+            for (u32 i = 0; i < MAX_MON_MOVES; i++)
+            {
+                if (IsMoveUnusable(i, known[i], gAiLogicData->moveLimitations[foe])
+                 || GetMoveEffect(known[i]) != EFFECT_HIT || AI_GetDamage(foe, user, i, AI_DEFENDING, gAiLogicData) != hit)
+                    continue;
+                bool32 physical = GetMoveCategory(known[i]) == DAMAGE_CATEGORY_PHYSICAL;
+                u32 defense = physical ? bp->defense : bp->spDefense;
+                u32 after = physical ? next.defense : next.spDefense;
+                if (hit < next.hp && hit * defense >= next.hp * after && hit < settled)
+                    return 1;
+            }
+            return 0;
+        }
+        if (!ProjectSchooling(user, settled, &next))
+            return 0;
+    }
+    else if (ProjectShieldsDown(user, ABILITY_SHIELDS_DOWN, bp->hp + heal - hit, &next) != SHIELDS_METEOR)
         return 0;
     u32 speed = gAiLogicData->speedStats[user] * next.speed / max(1, bp->speed);
     u32 other = gAiLogicData->speedStats[foe];
@@ -4458,9 +4492,9 @@ bool32 ShouldRecover(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum 
 
     if (IsBattlerAtMaxHp(battlerAtk))
         return FALSE;
-    if (gAiLogicData->abilities[battlerAtk] == ABILITY_SHIELDS_DOWN && BattlerHasAi(battlerAtk))
+    if ((gAiLogicData->abilities[battlerAtk] == ABILITY_SHIELDS_DOWN || gAiLogicData->abilities[battlerAtk] == ABILITY_SCHOOLING) && BattlerHasAi(battlerAtk))
     {
-        s32 race = ShieldsRecovery(battlerAtk, battlerDef, healAmount, aiIsFaster);
+        s32 race = ModeRecovery(battlerAtk, battlerDef, healAmount, aiIsFaster);
         if (race)
             return race > 0;
     }
@@ -6512,6 +6546,12 @@ enum AIScore BattlerBenefitsFromAbilityScore(enum BattlerId battler, enum Abilit
             worse |= newStat < old;
         }
         return worse ? BAD_EFFECT : NO_INCREASE;
+    }
+
+    if (ability == ABILITY_SCHOOLING)
+    {
+        const struct BattlePokemon *bp = &gBattleMons[battler];
+        return bp->level >= 20 && bp->maxHP && 4u * bp->hp > bp->maxHP ? DECENT_EFFECT : NO_INCREASE;
     }
 
     if (IsHpModeAbility(ability))

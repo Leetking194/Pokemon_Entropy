@@ -3003,6 +3003,9 @@ enum
     SHIELDS_NATIVE_REFRESH = 4,
 };
 
+static void AcquireSchool(enum BattlerId battler);
+static void ComposeSchool(enum BattlerId battler, struct BattlePokemon *bp, bool32 active);
+static bool32 WantsSchool(const struct BattlePokemon *bp, u32 hp);
 static void AcquireShieldsDown(enum BattlerId battler);
 static void SetShieldsDownStats(enum BattlerId battler, bool32 core);
 
@@ -3061,6 +3064,10 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         gBattleScripting.battler = battler;
         switch (gLastUsedAbility)
         {
+        case ABILITY_SCHOOLING:
+            if (TrySchoolingTransition(battler, ABILITY_SCHOOLING, TRUE))
+                effect++;
+            break;
         case ABILITY_SHIELDS_DOWN:
             if (gBattleStruct->shieldsFlags[battler] & SHIELDS_ANNOUNCE_CORE)
             {
@@ -3597,7 +3604,7 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         }
         break;
     case ABILITYEFFECT_SWITCH_IN_FORM_CHANGE:
-        if (shouldAbilityTrigger && TryShieldsDownTransition(battler, ability, TRUE))
+        if (shouldAbilityTrigger && (TrySchoolingTransition(battler, ability, FALSE) || TryShieldsDownTransition(battler, ability, TRUE)))
             effect++;
         else if (shouldAbilityTrigger && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_SEND_OUT, ability))
         {
@@ -5240,6 +5247,10 @@ void OverwriteBattlerAbility(enum BattlerId battler, enum Ability ability)
     else if (oldAbility != ability)
         gBattleStruct->publicShieldsDown[battler] = SHIELDS_NONE;
     gBattleMons[battler].ability = gBattleMons[battler].volatiles.overwrittenAbility = ability;
+    if (oldAbility != ability && ability == ABILITY_SCHOOLING)
+        AcquireSchool(battler);
+    else if (oldAbility != ability && oldAbility == ABILITY_SCHOOLING)
+        gBattleStruct->school[battler] = (struct SchoolState){0};
     UpdateTruantToggleForAbilityChange(battler, oldAbility);
 }
 
@@ -9213,6 +9224,7 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         // Form copies reset split flags and load unswapped natural stats.
         // Preserve independent replacements across native and virtual routes.
         if (stanceChange || oldAbility == ABILITY_STANCE_CHANGE || bp->ability == ABILITY_STANCE_CHANGE
+         || oldAbility == ABILITY_SCHOOLING || bp->ability == ABILITY_SCHOOLING
          || oldAbility == ABILITY_SHIELDS_DOWN || bp->ability == ABILITY_SHIELDS_DOWN || mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
          || IsHpModeAbility(bp->ability) || IsHpModeAbility(ability))
         {
@@ -9252,6 +9264,33 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
                 bp->types[2] = addedType;
             if (gBattleStruct->shieldsDown[battler] == SHIELDS_CORE)
                 SetShieldsDownStats(battler, TRUE);
+        }
+
+        struct SchoolState *school = &gBattleStruct->school[battler];
+        if (bp->ability != ABILITY_SCHOOLING || !bp->hp || gBattleOutcome)
+            *school = (struct SchoolState){0};
+        else if (GetBaseSpecies(bp->species) == SPECIES_WISHIWASHI)
+        {
+            school->active = bp->species == SPECIES_WISHIWASHI_SCHOOL;
+            school->visible = school->active ? SCHOOL_ACTIVE : SCHOOL_UNSEEN;
+        }
+        else if (!school->fixed)
+        {
+            // Max changes the HP scale, not the checkpoint. Rebase even if
+            // crossing the threshold will change the mode later this turn.
+            if (method == FORM_CHANGE_BATTLE_GIGANTAMAX || gSpeciesInfo[currentSpecies].isGigantamax)
+            {
+                if (school->active)
+                    ComposeSchool(battler, bp, TRUE);
+            }
+            else
+            {
+                bool32 next = WantsSchool(bp, bp->hp);
+                school->announce = next != school->active;
+                school->active = next;
+                if (next)
+                    ComposeSchool(battler, bp, TRUE);
+            }
         }
 
         // A retained mode is continuous. Rebase only its stats. Restore the
@@ -10205,9 +10244,8 @@ static void GetZeroToHeroStatBonuses(u32 bst, u32 bonuses[NUM_STATS])
 
 // Calculates a battle stat using a temporary base stat bonus.
 // Does not modify permanent Pokemon data.
-static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 baseStat)
+static u32 CalculateBattleStatAtLevel(struct Pokemon *mon, enum Stat stat, u32 baseStat, u32 level)
 {
-    u32 level = GetMonData(mon, MON_DATA_LEVEL);
     u32 iv = GetMonData(mon, MON_DATA_HP_IV + stat);
     u32 ev = GetMonData(mon, MON_DATA_HP_EV + stat);
     u8 nature = GetMonData(mon, MON_DATA_HIDDEN_NATURE);
@@ -10226,6 +10264,193 @@ static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 
     }
 
     return value;
+}
+
+static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 baseStat)
+{
+    return CalculateBattleStatAtLevel(mon, stat, baseStat, GetMonData(mon, MON_DATA_LEVEL));
+}
+
+u32 SchoolingBonus(u32 bst)
+{
+    static const u16 curve[][2] = {
+        {175,300}, {200,275}, {250,225}, {300,180}, {350,140}, {400,105},
+        {450,80}, {500,60}, {550,45}, {600,30}, {650,20}, {700,15}, {750,10},
+    };
+    if (bst <= curve[0][0])
+        return curve[0][1];
+    for (u32 i = 1; i < ARRAY_COUNT(curve); i++)
+    {
+        u32 lo = curve[i-1][0], hi = curve[i][0];
+        if (bst <= hi)
+            return ((hi - bst) * curve[i-1][1] + (bst - lo) * curve[i][1] + (hi - lo) / 2) / (hi - lo);
+    }
+    return 10;
+}
+
+// Five times the strongest weight is integral throughout each 25-point interval.
+u32 SchoolingWeight5(u32 disparity)
+{
+    static const u8 weights[] = {100,90,75,60,45,30,20,15,10,5};
+    if (disparity >= 225)
+        return 25;
+    u32 i = disparity / 25, offset = disparity % 25;
+    return ((25 - offset) * weights[i] + offset * weights[i+1]) / 5;
+}
+
+static const enum Stat sSchoolStats[] = {STAT_ATK, STAT_DEF, STAT_SPATK, STAT_SPDEF, STAT_SPEED};
+
+// In-place on fresh, unmodified bases indexed by STAT_*. Never write to species data.
+void CalculateSchoolingBases(u32 *bases)
+{
+    u32 lo = 255, hi = 0, bst = bases[STAT_HP] + bases[STAT_SPEED];
+    u32 weights[4], remainder[4], gains[4], sum = 0;
+    for (u32 i = 0; i < 4; i++)
+    {
+        u32 x = bases[sSchoolStats[i]];
+        lo = min(lo, x);
+        hi = max(hi, x);
+        bst += x;
+    }
+    u32 speed = max(1u, (3 * bases[STAT_SPEED] + 2) / 4);
+    u32 budget = SchoolingBonus(bst) + bases[STAT_SPEED] - speed;
+    bases[STAT_SPEED] = speed;
+    u32 d = hi - lo, scale = 500 - SchoolingWeight5(d);
+    for (u32 i = 0; i < 4; i++)
+    {
+        weights[i] = 500 * max(d, 1u) - scale * (bases[sSchoolStats[i]] - lo);
+        sum += weights[i];
+    }
+    u32 left = budget;
+    for (u32 i = 0; i < 4; i++)
+    {
+        u32 product = budget * weights[i];
+        gains[i] = product / sum;
+        remainder[i] = product % sum;
+        left -= gains[i];
+    }
+    // A common denominator makes the remainders directly comparable. A winner
+    // cannot win twice because there are more positive remainders than extras.
+    while (left > 0)
+    {
+        u32 best = 0;
+        for (u32 i = 1; i < 4; i++)
+            if (remainder[i] > remainder[best]
+             || (remainder[i] == remainder[best] && bases[sSchoolStats[i]] > bases[sSchoolStats[best]]))
+                best = i;
+        gains[best]++;
+        remainder[best] = 0;
+        left--;
+    }
+    for (u32 i = 0; i < 4; i++)
+        bases[sSchoolStats[i]] += gains[i];
+}
+
+static bool32 WantsSchool(const struct BattlePokemon *bp, u32 hp)
+{
+    return bp->level >= 20 && hp && bp->maxHP && 4u * hp > bp->maxHP;
+}
+
+static void SchoolValues(struct Pokemon *mon, enum Species species, u32 level, bool32 active, u16 *values)
+{
+    u32 bases[NUM_STATS];
+    bool32 native = GetBaseSpecies(species) == SPECIES_WISHIWASHI;
+    if (native)
+        species = active ? SPECIES_WISHIWASHI_SCHOOL : SPECIES_WISHIWASHI_SOLO;
+    for (u32 i = 0; i < NUM_STATS; i++)
+        bases[i] = GetSpeciesBaseStat(species, i);
+    if (active && !native)
+        CalculateSchoolingBases(bases);
+    for (u32 i = 0; i < ARRAY_COUNT(sSchoolStats); i++)
+        values[i] = CalculateBattleStatAtLevel(mon, sSchoolStats[i], bases[sSchoolStats[i]], level);
+}
+
+static void ComposeSchool(enum BattlerId battler, struct BattlePokemon *bp, bool32 active)
+{
+    u16 values[5];
+    if (bp->volatiles.transformed)
+        memcpy(values, gBattleStruct->school[battler].donor[active], sizeof(values));
+    else
+        SchoolValues(GetBattlerMon(battler), bp->species, bp->level, active, values);
+    const struct BattlerState *state = &gBattleStruct->battlerState[battler];
+    bool32 trick = bp->volatiles.powerTrick;
+    if (!bp->splitAttack)
+        *(trick ? &bp->defense : &bp->attack) = values[0];
+    if (!bp->splitDefense)
+        *(trick ? &bp->attack : &bp->defense) = values[1];
+    if (!state->powerSplit)
+        bp->spAttack = values[2];
+    if (!state->guardSplit)
+        bp->spDefense = values[3];
+    if (!bp->volatiles.speedSwapped)
+        bp->speed = values[4];
+}
+
+bool32 ProjectSchooling(enum BattlerId battler, u32 hp, struct BattlePokemon *out)
+{
+    if (battler >= gBattlersCount || !hp)
+        return FALSE;
+    const struct SchoolState *s = &gBattleStruct->school[battler];
+    *out = gBattleMons[battler];
+    if (out->ability != ABILITY_SCHOOLING || !out->hp || !out->maxHP || s->fixed)
+        return FALSE;
+    bool32 active = WantsSchool(out, hp);
+    if (active == s->active)
+        return FALSE;
+    ComposeSchool(battler, out, active);
+    out->hp = hp;
+    return TRUE;
+}
+
+static void AcquireSchool(enum BattlerId battler)
+{
+    struct SchoolState *s = &gBattleStruct->school[battler];
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!bp->volatiles.transformed && GetBaseSpecies(bp->species) == SPECIES_WISHIWASHI)
+    {
+        s->announce = TRUE;
+        return;
+    }
+    if (bp->volatiles.transformed)
+    {
+        ActivateCopiedStance(battler);
+        if (gBattleStruct->shieldsFlags[battler] & SHIELDS_EXCHANGED_SPEED)
+            bp->volatiles.speedSwapped = TRUE;
+    }
+    s->fixed = FALSE;
+    s->active = WantsSchool(bp, bp->hp);
+    s->announce = s->active;
+    if (s->active || bp->volatiles.transformed)
+        ComposeSchool(battler, bp, s->active);
+}
+
+bool32 TrySchoolingTransition(enum BattlerId battler, enum Ability ability, bool32 acquisition)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    struct SchoolState *s = &gBattleStruct->school[battler];
+    if (ability != ABILITY_SCHOOLING || !bp->hp || !bp->maxHP || s->fixed || (acquisition && !s->announce))
+        return FALSE;
+    if (!bp->volatiles.transformed && GetBaseSpecies(bp->species) == SPECIES_WISHIWASHI)
+    {
+        if (!acquisition)
+            return FALSE;
+        s->announce = FALSE;
+        if (!TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_SEND_OUT, ability))
+            return FALSE;
+        gBattleScripting.battler = battler;
+        BattleScriptCall(BattleScript_BattlerFormChange);
+        return TRUE;
+    }
+    bool32 active = WantsSchool(bp, bp->hp);
+    if (!s->announce && s->active == active)
+        return FALSE;
+    s->announce = FALSE;
+    s->active = active;
+    s->visible = active ? SCHOOL_ACTIVE : SCHOOL_UNSEEN;
+    ComposeSchool(battler, bp, active);
+    gBattleScripting.battler = battler;
+    BattleScriptCall(active ? BattleScript_SchoolFormed : BattleScript_SchoolDispersed);
+    return TRUE;
 }
 
 u32 GetShieldsDownSpeedBonus(u32 bst)
@@ -10377,6 +10602,21 @@ enum ShieldsDownMode ProjectShieldsDown(enum BattlerId battler, enum Ability abi
 // Fresh party candidates have no outgoing occupant's replacements or snapshot.
 bool32 ProjectEntryMode(struct BattlePokemon *bp, struct Pokemon *mon, enum Ability ability)
 {
+    if (ability == ABILITY_SCHOOLING)
+    {
+        if (!WantsSchool(bp, bp->hp))
+            return FALSE;
+        u16 values[5];
+        SchoolValues(mon, bp->species, bp->level, TRUE, values);
+        bp->attack = values[0];
+        bp->defense = values[1];
+        bp->spAttack = values[2];
+        bp->spDefense = values[3];
+        bp->speed = values[4];
+        if (bp->species == SPECIES_WISHIWASHI_SOLO)
+            bp->species = SPECIES_WISHIWASHI_SCHOOL;
+        return TRUE;
+    }
     if (ability != ABILITY_SHIELDS_DOWN)
         return ProjectFreshHpMode(bp, mon, ability);
     if (!bp->hp || !bp->maxHP)
@@ -10616,6 +10856,22 @@ void CopyStanceSnapshot(enum BattlerId user, enum BattlerId donor)
         copy->guardSplit = gBattleStruct->battlerState[donor].guardSplit;
     }
     // Use the successful Transform boundary even if Shields Down is acquired later.
+    struct SchoolState *school = &gBattleStruct->school[user];
+    const struct SchoolState *sourceSchool = &gBattleStruct->school[donor];
+    *school = (struct SchoolState){0};
+    if (target->volatiles.transformed)
+        memcpy(school->donor, sourceSchool->donor, sizeof(school->donor));
+    else
+        for (u32 active = 0; active < 2; active++)
+            SchoolValues(GetBattlerMon(donor), target->species, gBattleMons[user].level, active, school->donor[active]);
+    if (GetBattlerAbility(donor) == ABILITY_SCHOOLING)
+    {
+        school->fixed = TRUE;
+        school->active = sourceSchool->active;
+        school->visible = sourceSchool->visible ? SCHOOL_COPIED : SCHOOL_UNSEEN;
+        ActivateCopiedStance(user);
+        gBattleMons[user].volatiles.speedSwapped = target->volatiles.speedSwapped;
+    }
     ClearShieldsDown(user);
     enum ShieldsDownMode known = gBattleStruct->publicShieldsDown[donor];
     if (known == SHIELDS_CORE || known == SHIELDS_FIXED_CORE)

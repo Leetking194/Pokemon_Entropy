@@ -634,6 +634,22 @@ struct ShieldsDonor
     u16 stats[2][5];
 };
 
+enum PublicSchool
+{
+    SCHOOL_UNSEEN,
+    SCHOOL_ACTIVE,
+    SCHOOL_COPIED,
+};
+
+struct SchoolState
+{
+    u16 donor[2][5]; // Unmodified and adjusted values captured at Transform.
+    bool8 active;
+    bool8 fixed;
+    u8 visible; // enum PublicSchool, separate from private ownership
+    bool8 announce;
+};
+
 struct BattleStruct
 {
     struct BattlerState battlerState[MAX_BATTLERS_COUNT];
@@ -817,6 +833,7 @@ struct BattleStruct
     struct StanceSnapshot stanceSnapshot[MAX_BATTLERS_COUNT];
     u8 publicStance[MAX_BATTLERS_COUNT];
     u8 shieldsDown[MAX_BATTLERS_COUNT]; // enum ShieldsDownMode
+    struct SchoolState school[MAX_BATTLERS_COUNT];
     struct ShieldsDonor shieldsDonor[MAX_BATTLERS_COUNT];
     u8 shieldsFlags[MAX_BATTLERS_COUNT]; // replacement and pending presentation
     u8 publicShieldsDown[MAX_BATTLERS_COUNT]; // only witnessed live or fixed modes

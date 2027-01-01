@@ -456,6 +456,16 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Blade Stance"),
         COMPOUND_STRING("Swaps base Atk and Def, and base Sp. Atk and Sp. Def.")
     },
+    [INFO_SCHOOLING] =
+    {
+        COMPOUND_STRING("Schooling - Active"),
+        COMPOUND_STRING("Increases offensive and defensive stats while reducing Speed.")
+    },
+    [INFO_SCHOOLING_COPIED] =
+    {
+        COMPOUND_STRING("Schooling - Active (Copied)"),
+        COMPOUND_STRING("Retains copied Schooling stats without further HP-based transitions.")
+    },
     [INFO_SHIELDS_METEOR] =
     {
         COMPOUND_STRING("Meteor Mode"),
@@ -2722,6 +2732,13 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
     TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    const struct SchoolState *school = &gBattleStruct->school[battler];
+    enum PublicSchool evidence = school->visible;
+    if (BattleInfo_IsLocalBattler(battler))
+        evidence = !school->active ? SCHOOL_UNSEEN : school->fixed ? SCHOOL_COPIED : SCHOOL_ACTIVE;
+    if (evidence != SCHOOL_UNSEEN)
+        TryAddActiveStatus(evidence == SCHOOL_COPIED ? INFO_SCHOOLING_COPIED : INFO_SCHOOLING, TRUE, side);
+
     enum ShieldsDownMode shell = BattleInfo_IsLocalBattler(battler)
         ? GetShieldsDownMode(battler, InspectBattlerEffects(battler).ability)
         : gBattleStruct->publicShieldsDown[battler];
@@ -4819,7 +4836,7 @@ struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
 bool32 ShieldsLabelsFit(void);
 bool32 ShieldsLabelsFit(void)
 {
-    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_SHIELDS_FIXED_CORE; i++)
+    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_SCHOOLING_COPIED; i++)
     {
         const struct BattleInfoEffectData *data = &sBattleInfoEffects[i];
         if (GetStringWidth(FONT_SHORT_NARROWER, data->name, 0) > B_INFO_DETAIL_EFFECTS_WIN_W * 8 - 10)
@@ -4871,6 +4888,31 @@ u32 SampleBattleInfoEffect(enum BattlerId battler, enum BattleInfoLabels label)
     Free(sData);
     sData = NULL;
     return sample;
+}
+
+// Exercise the real list and cursor with the requested row below the fold.
+bool32 SampleScrolledEffect(enum BattlerId battler, enum BattleInfoLabels label);
+bool32 SampleScrolledEffect(enum BattlerId battler, enum BattleInfoLabels label)
+{
+    if (sData || !IsBattlerAlive(battler))
+        return FALSE;
+    sData = AllocZeroed(sizeof(*sData));
+    sData->cards[0].battler = battler;
+    sData->typing[battler] = CaptureBattleInfoTyping(battler);
+    sData->identities[battler].species = gBattleStruct->publicSpecies[battler];
+    Detail_BuildActiveEffectsForBattler();
+    bool32 found = FALSE;
+    while (Detail_TryMoveEffectCursor(1))
+    {
+        if (sData->activeEffects[sData->effectsCursor].label == label)
+            found = sData->effectsScroll > 0 && sData->effectsCursor == sData->effectsScroll + 5;
+    }
+    while (Detail_TryMoveEffectCursor(-1))
+        ;
+    found &= !sData->effectsOverflow && !sData->effectsScroll && !sData->effectsCursor;
+    Free(sData);
+    sData = NULL;
+    return found;
 }
 
 bool32 SampleBattleInfoCapacity(void);

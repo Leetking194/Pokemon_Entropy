@@ -6130,6 +6130,12 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
             if (ctx.ability == formChanges[i].param1
                 && ctx.level >= formChanges[i].param4)
             {
+                if (ctx.ability == ABILITY_SCHOOLING)
+                {
+                    if (ctx.hp && ctx.maxHP && (4u * ctx.hp > ctx.maxHP) == (formChanges[i].param2 == HP_HIGHER_THAN))
+                        targetSpecies = formChanges[i].targetSpecies;
+                    break;
+                }
                 // Exact half-HP thresholds, including large odd maxima.
                 if (ctx.ability == ABILITY_ZEN_MODE || ctx.ability == ABILITY_RAGE_MODE || ctx.ability == ABILITY_SHIELDS_DOWN)
                 {

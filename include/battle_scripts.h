@@ -349,6 +349,8 @@ extern const u8 BattleScript_BattlerFormChangeNoPopup[];
 extern const u8 BattleScript_ZenMode[];
 extern const u8 BattleScript_EnteredMeteor[];
 extern const u8 BattleScript_EnteredCore[];
+extern const u8 BattleScript_SchoolFormed[];
+extern const u8 BattleScript_SchoolDispersed[];
 extern const u8 BattleScript_BladeStance[];
 extern const u8 BattleScript_CopiedNativeStance[];
 extern const u8 BattleScript_ShieldStance[];

@@ -1622,14 +1622,11 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_SCHOOLING] =
     {
         .name = _("Schooling"),
-        .description = COMPOUND_STRING("Forms a school at high HP."),
+        .description = COMPOUND_STRING("Lv20+ >25% HP: Speed{DOWN_ARROW} Stats{UP_ARROW}"),
         .aiRating = 6,
-        .cantBeCopied = TRUE,
         .cantBeSwapped = TRUE,
-        .cantBeTraced = TRUE,
         .cantBeSuppressed = TRUE,
         .cantBeOverwritten = TRUE,
-        .failsOnImposter = TRUE,
     },
 
     [ABILITY_DISGUISE] =

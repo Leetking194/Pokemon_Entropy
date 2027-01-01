@@ -9014,7 +9014,7 @@ void BS_UpdateDynamax(void)
         struct BattlePokemon *active = &gBattleMons[battler];
         bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
         if (active->volatiles.transformed || active->ability == ABILITY_STANCE_CHANGE || active->ability == ABILITY_SHIELDS_DOWN
-         || IsHpModeAbility(active->ability)
+         || active->ability == ABILITY_SCHOOLING || IsHpModeAbility(active->ability)
          || GetVirtualModeAbility(battler) != ABILITY_NONE)
         {
             // Neither snapshots nor live mode views can be reconstructed

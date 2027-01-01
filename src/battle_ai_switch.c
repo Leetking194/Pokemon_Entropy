@@ -73,7 +73,7 @@ static enum Ability GetPartyMonAbilityForSwitchCalc(enum BattlerId battler, enum
 static bool32 CanProjectModeEntry(enum BattlerId battler)
 {
     enum Ability ability = gAiLogicData->abilities[battler];
-    if (ability == ABILITY_SHIELDS_DOWN)
+    if (ability == ABILITY_SHIELDS_DOWN || ability == ABILITY_SCHOOLING)
         return BattlerHasAi(battler) && IsAiBattlerAware(battler);
     return IsHpModeAbility(ability) && IsAiBattlerAware(battler);
 }

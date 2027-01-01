@@ -763,6 +763,9 @@ void SetBattlerAiData(enum BattlerId battler, struct AiLogicData *aiData)
     if (ability == ABILITY_SHIELDS_DOWN && !BattlerHasAi(battler)
      && gBattleStruct->publicShieldsDown[battler] == SHIELDS_NONE)
         ability = ABILITY_NONE;
+    if (ability == ABILITY_SCHOOLING && !BattlerHasAi(battler)
+     && !gBattleStruct->school[battler].visible && gBattleHistory->abilities[battler] != ABILITY_SCHOOLING)
+        ability = ABILITY_NONE;
     aiData->abilities[battler] = ability;
     aiData->items[battler] = gBattleMons[battler].item;
     holdEffect = aiData->holdEffects[battler] = AI_DecideHoldEffectForTurn(battler);

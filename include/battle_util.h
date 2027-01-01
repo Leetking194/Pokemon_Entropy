@@ -7,6 +7,12 @@
 #include "constants/hold_effects.h"
 #include "constants/battle_stat_change.h"
 
+u32 SchoolingBonus(u32 bst);
+u32 SchoolingWeight5(u32 disparity);
+void CalculateSchoolingBases(u32 *bases);
+bool32 ProjectSchooling(enum BattlerId battler, u32 hp, struct BattlePokemon *out);
+bool32 TrySchoolingTransition(enum BattlerId battler, enum Ability ability, bool32 acquisition);
+
 enum ShieldsDownMode
 {
     SHIELDS_NONE,
