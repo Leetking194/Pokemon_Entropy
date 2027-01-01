@@ -2723,6 +2723,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     gChosenMove = MOVE_UNAVAILABLE;
     gBattleStruct->forecast[battlerAtk] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerAtk].multitypeOverridden = FALSE;
+    CopyConstruction(battlerAtk, battlerDef);
     gBattleMons[battlerAtk].volatiles.transformed = TRUE;
     gBattleMons[battlerAtk].volatiles.disabledMove = MOVE_NONE;
     gBattleMons[battlerAtk].volatiles.disableTimer = 0;

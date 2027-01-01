@@ -198,6 +198,7 @@ void UndoDynamax(enum BattlerId battler)
         gBattleMons[battler].hp = UQ_4_12_TO_INT((GetMonData(mon, MON_DATA_HP) * mult + 1) + UQ_4_12_ROUND); // round up
         SetMonData(mon, MON_DATA_HP, &gBattleMons[battler].hp);
         CalculateMonStats(mon);
+        RefreshConstruction(battler, gBattleMons[battler].hp, FALSE);
     }
 
     // Makes sure there are no Dynamax flags set, including on switch / faint.

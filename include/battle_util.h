@@ -7,6 +7,15 @@
 #include "constants/hold_effects.h"
 #include "constants/battle_stat_change.h"
 
+bool32 LevelUpConstruction(enum PartySlot slot);
+u32 ConstructBudget(u32 total, u32 highest);
+void CalculateConstructBases(u32 *bases, u32 highest);
+u8 *ConstructState(enum BattlerId battler);
+bool32 TryPowerConstruct(enum BattlerId battler);
+void LeaveConstruction(enum BattlerId battler, bool32 force);
+void CopyConstruction(enum BattlerId user, enum BattlerId target);
+void RefreshConstruction(enum BattlerId battler, u32 hp, bool32 scaled);
+bool32 ProjectConstruction(enum BattlerId battler, u32 hp, struct BattlePokemon *out);
 u32 SchoolingBonus(u32 bst);
 u32 SchoolingWeight5(u32 disparity);
 void CalculateSchoolingBases(u32 *bases);

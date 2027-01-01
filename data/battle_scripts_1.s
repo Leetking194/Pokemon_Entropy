@@ -2704,6 +2704,12 @@ BattleScript_EnteredMeteor::
 	waitmessage B_WAIT_TIME_SHORT
 	return
 
+BattleScript_Constructed::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_CONSTRUCTED
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
 BattleScript_SchoolFormed::
 	call BattleScript_AbilityPopUpScripting
 	printstring STRINGID_SCHOOLFORMED

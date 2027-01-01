@@ -2784,6 +2784,8 @@ static void Cmd_getswitchedmondata(void)
         gBattleStruct->monToSwitchIntoId[battler] = GetArbitraryValidSwitchIn(trainer);
     }
 
+    LeaveConstruction(battler, FALSE);
+    gBattleStruct->constructDonor[battler] = (struct ConstructValues){0};
     gBattlerPartyIndexes[battler] = gBattleStruct->monToSwitchIntoId[battler];
 
     BtlController_EmitGetMonData(battler, B_COMM_TO_CONTROLLER, REQUEST_ALL_BATTLE, 1u << gBattlerPartyIndexes[battler]);
@@ -2850,6 +2852,9 @@ static void Cmd_switchindataupdate(void)
     SwitchInClearSetData(battler, &oldData.volatiles);
     if (GetActiveGimmick(battler) == GIMMICK_TERA)
         ApplyForecastType(gBattleMons[battler].types, GetBattlerPartyState(battler)->teraForecastType);
+
+    if (gBattleMons[battler].species == SPECIES_ZYGARDE_COMPLETE)
+        *ConstructState(battler) |= CONSTRUCT_NATIVE | CONSTRUCT_SPENT;
 
     // Restore battle-only stats after Baton Pass has transferred Power Trick.
     ApplyZeroToHeroStats(battler);
@@ -9014,6 +9019,7 @@ void BS_UpdateDynamax(void)
         struct BattlePokemon *active = &gBattleMons[battler];
         bool32 entering = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
         if (active->volatiles.transformed || active->ability == ABILITY_STANCE_CHANGE || active->ability == ABILITY_SHIELDS_DOWN
+         || active->ability == ABILITY_POWER_CONSTRUCT
          || active->ability == ABILITY_SCHOOLING || IsHpModeAbility(active->ability)
          || GetVirtualModeAbility(battler) != ABILITY_NONE)
         {

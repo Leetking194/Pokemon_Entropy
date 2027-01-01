@@ -3082,6 +3082,7 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
 
 void FaintClearSetData(enum BattlerId battlerLeavingField)
 {
+    LeaveConstruction(battlerLeavingField, TRUE);
     // Data cleared both on switch and faint
     ClearSetDataOnLeave(battlerLeavingField);
 
@@ -3512,6 +3513,11 @@ static void TryDoEventsBeforeFirstTurn(void)
         }
         #endif // TESTING
 
+        for (enum BattlerId battler = 0; battler < gBattlersCount; ++battler)
+        {
+            if (gBattleMons[battler].species == SPECIES_ZYGARDE_COMPLETE)
+                *ConstructState(battler) = CONSTRUCT_NATIVE | CONSTRUCT_SPENT;
+        }
         gBattleStruct->speedTieBreaks = RandomUniform(RNG_SPEED_TIE, 0, Factorial(MAX_BATTLERS_COUNT) - 1);
         gBattleTurnCounter = 0;
         gBattleStruct->eventState.beforeFirstTurn++;
@@ -5368,6 +5374,8 @@ static void HandleEndTurn_FinishBattle(void)
         if (gTestRunnerEnabled)
             TestRunner_Battle_AfterLastTurn();
         memset(gBattleStruct->school, 0, sizeof(gBattleStruct->school));
+        memset(gBattleStruct->construction, 0, sizeof(gBattleStruct->construction));
+        memset(gBattleStruct->constructDonor, 0, sizeof(gBattleStruct->constructDonor));
         memset(gBattleStruct->battleBond, 0, sizeof(gBattleStruct->battleBond));
 
         // Set Battle Controllers to BATTLE_CONTROLLER_NONE

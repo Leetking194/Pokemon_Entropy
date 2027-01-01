@@ -1663,14 +1663,11 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_POWER_CONSTRUCT] =
     {
         .name = _("Power Construct"),
-        .description = COMPOUND_STRING("Changes Forme at half HP."),
+        .description = COMPOUND_STRING("Half HP or less: bulk up once/battle."),
         .aiRating = 10,
-        .cantBeCopied = TRUE,
         .cantBeSwapped = TRUE,
-        .cantBeTraced = TRUE,
         .cantBeSuppressed = TRUE,
         .cantBeOverwritten = TRUE,
-        .failsOnImposter = TRUE,
     },
 
     [ABILITY_CORROSION] =

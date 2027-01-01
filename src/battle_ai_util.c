@@ -4378,6 +4378,22 @@ static inline bool32 ShouldDrainHPToWithstandHit(enum BattlerId battlerAtk, enum
     return FALSE;
 }
 
+// One own-side settled projection. Compare against the original hit as
+// a conservative survival check, with no speculative incoming damage discount.
+static bool32 ConstructionAfterRecovery(enum BattlerId user, enum BattlerId foe, u32 hp, u32 heal)
+{
+    if (!heal || !BattlerHasAi(user) || gAiLogicData->switchInCalc
+     || IsDoubleBattle() || gBattleMons[user].volatiles.transformed)
+        return FALSE;
+
+    u32 hit = GetBestDmgFromBattler(foe, user, AI_DEFENDING);
+    if (!hit || hit >= hp)
+        return FALSE;
+    u32 settled = hp - hit + heal;
+    struct BattlePokemon next;
+    return settled <= hit && ProjectConstruction(user, settled, &next) && next.hp > hit;
+}
+
 bool32 ShouldAbsorb(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, u32 absorbPercentage)
 {
     u32 maxHP = gBattleMons[battlerAtk].maxHP;
@@ -4398,6 +4414,9 @@ bool32 ShouldAbsorb(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum M
         return FALSE;
     if (IsBattlerAtMaxHp(battlerAtk) && (aiIsFaster || GetMoveCategory(GetIncomingMove(battlerAtk, battlerDef, gAiLogicData)) == DAMAGE_CATEGORY_STATUS))
         return FALSE;
+    if (gAiLogicData->abilities[battlerAtk] == ABILITY_POWER_CONSTRUCT
+     && ConstructionAfterRecovery(battlerAtk, battlerDef, currHP, healAmount))
+        return TRUE;
     if (RecoveryEnablesWinning1v1(battlerAtk, battlerDef, move, aiIsFaster, healAmount))
         return TRUE;
     if (ShouldDrainHPToWithstandHit(battlerAtk, battlerDef, currHP, healAmount))
@@ -4498,6 +4517,9 @@ bool32 ShouldRecover(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum 
         if (race)
             return race > 0;
     }
+    if (gAiLogicData->abilities[battlerAtk] == ABILITY_POWER_CONSTRUCT
+     && ConstructionAfterRecovery(battlerAtk, battlerDef, currHP, healAmount))
+        return TRUE;
     if (RecoveryEnablesWinning1v1(battlerAtk, battlerDef, move, aiIsFaster, healAmount))
         return TRUE;
     return FALSE;

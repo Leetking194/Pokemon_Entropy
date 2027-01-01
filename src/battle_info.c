@@ -466,6 +466,21 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Schooling - Active (Copied)"),
         COMPOUND_STRING("Retains copied Schooling stats without further HP-based transitions.")
     },
+    [INFO_CONSTRUCT_ACTIVE] =
+    {
+        COMPOUND_STRING("Power Construct - Active"),
+        COMPOUND_STRING("Defensive stats enhanced by Power Construct.")
+    },
+    [INFO_CONSTRUCT_COPIED] =
+    {
+        COMPOUND_STRING("Power Construct (Copied)"),
+        COMPOUND_STRING("Copied defensive enhancements without increased maximum HP.")
+    },
+    [INFO_CONSTRUCT_SPENT] =
+    {
+        COMPOUND_STRING("Power Construct - Spent"),
+        COMPOUND_STRING("Power Construct cannot activate again during this battle.")
+    },
     [INFO_BATTLE_BOND_SPENT] =
     {
         COMPOUND_STRING("Battle Bond - Spent"),
@@ -2737,6 +2752,12 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
     TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    u8 construction = *ConstructState(battler);
+    bool32 local = BattleInfo_IsLocalBattler(battler);
+    if (construction & (local ? CONSTRUCT_COPY : CONSTRUCT_PUBLIC_COPY))
+        TryAddActiveStatus(INFO_CONSTRUCT_COPIED, TRUE, side);
+    else if (construction & (local ? CONSTRUCT_SPENT : CONSTRUCT_PUBLIC))
+        TryAddActiveStatus((construction & (CONSTRUCT_ACTIVE | CONSTRUCT_NATIVE)) ? INFO_CONSTRUCT_ACTIVE : INFO_CONSTRUCT_SPENT, TRUE, side);
     if (gBattleStruct->battleBond[battler] & (BattleInfo_IsLocalBattler(battler) ? BOND_SPENT : BOND_PUBLIC))
         TryAddActiveStatus(INFO_BATTLE_BOND_SPENT, TRUE, side);
 
@@ -4844,7 +4865,7 @@ struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
 bool32 ShieldsLabelsFit(void);
 bool32 ShieldsLabelsFit(void)
 {
-    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_BATTLE_BOND_SPENT; i++)
+    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_CONSTRUCT_SPENT; i++)
     {
         const struct BattleInfoEffectData *data = &sBattleInfoEffects[i];
         if (GetStringWidth(FONT_SHORT_NARROWER, data->name, 0) > B_INFO_DETAIL_EFFECTS_WIN_W * 8 - 10)

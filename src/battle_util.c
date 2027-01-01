@@ -3003,6 +3003,7 @@ enum
     SHIELDS_NATIVE_REFRESH = 4,
 };
 
+static void StoreConstructHP(enum BattlerId battler);
 static void AcquireSchool(enum BattlerId battler);
 static void ComposeSchool(enum BattlerId battler, struct BattlePokemon *bp, bool32 active);
 static bool32 WantsSchool(const struct BattlePokemon *bp, u32 hp);
@@ -9144,6 +9145,9 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
 
     if (!CanBattlerFormChange(battler, method))
         return FALSE;
+    if (method == FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END && ability == ABILITY_POWER_CONSTRUCT
+        && (*ConstructState(battler) & CONSTRUCT_SPENT))
+        return FALSE;
     if (method == FORM_CHANGE_BATTLE_WEATHER)
     {
         // Cleanup also queries normal forms, even when no ability fired.
@@ -9210,6 +9214,7 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
             gBattleStruct->stance[battler] = STANCE_SHIELD;
             gBattleStruct->publicStance[battler] = PUBLIC_STANCE_UNKNOWN;
         }
+        u32 preFormHP = bp->hp;
         RecalcBattlerStats(battler, mon, method == FORM_CHANGE_BATTLE_GIGANTAMAX, TRUE);
         if (maxStance && bp->ability != oldAbility)
         {
@@ -9222,6 +9227,33 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         if (method == FORM_CHANGE_BATTLE_WEATHER && gBattleMons[battler].volatiles.overwrittenAbility)
             gBattleMons[battler].ability = oldAbility;
 
+        u8 *construction = ConstructState(battler);
+        if (*construction & CONSTRUCT_ACTIVE)
+        {
+            bool32 scaled = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
+            if (method == FORM_CHANGE_BATTLE_GIGANTAMAX && scaled)
+            {
+                u32 factor = GetDynamaxLevelHPMultiplier(GetMonData(mon, MON_DATA_DYNAMAX_LEVEL), FALSE);
+                preFormHP = UQ_4_12_TO_INT(preFormHP * factor + UQ_4_12_ROUND);
+            }
+            if (bp->ability == ABILITY_POWER_CONSTRUCT)
+            {
+                // This fresh stat copy is still in natural order.
+                bool32 trick = bp->volatiles.powerTrick;
+                bp->volatiles.powerTrick = FALSE;
+                RefreshConstruction(battler, preFormHP, scaled);
+                bp->volatiles.powerTrick = trick;
+            }
+            else
+            {
+                *construction &= CONSTRUCT_SPENT | CONSTRUCT_PUBLIC;
+                bp->hp = min(preFormHP, bp->maxHP);
+                StoreConstructHP(battler);
+            }
+        }
+        if ((*construction & CONSTRUCT_NATIVE) && targetSpecies != SPECIES_ZYGARDE_COMPLETE)
+            *construction &= CONSTRUCT_SPENT | CONSTRUCT_PUBLIC;
+
         if (stanceChange)
         {
             bp->ability = oldAbility;
@@ -9232,6 +9264,7 @@ bool32 TryBattleFormChange(enum BattlerId battler, enum FormChanges method, enum
         // Form copies reset split flags and load unswapped natural stats.
         // Preserve independent replacements across native and virtual routes.
         if (stanceChange || oldAbility == ABILITY_STANCE_CHANGE || bp->ability == ABILITY_STANCE_CHANGE
+         || oldAbility == ABILITY_POWER_CONSTRUCT || bp->ability == ABILITY_POWER_CONSTRUCT
          || oldAbility == ABILITY_SCHOOLING || bp->ability == ABILITY_SCHOOLING
          || oldAbility == ABILITY_SHIELDS_DOWN || bp->ability == ABILITY_SHIELDS_DOWN || mode != ABILITY_NONE || IsHpModeAbility(oldAbility)
          || IsHpModeAbility(bp->ability) || IsHpModeAbility(ability))
@@ -10278,6 +10311,291 @@ static u32 CalculateBattleStatFromBase(struct Pokemon *mon, enum Stat stat, u32 
 {
     return CalculateBattleStatAtLevel(mon, stat, baseStat, GetMonData(mon, MON_DATA_LEVEL));
 }
+
+// Power Construct scales the raw budget by five and retention by two.
+// Both curves have integral slopes at these scales. Round only their product.
+u32 ConstructBudget(u32 total, u32 highest)
+{
+    static const u16 raw[] = {900,800,725,625,550,450,375,300,225,175,125,100,75,50,25};
+    static const u8 retained[] = {200,190,180,160,140,120,100,80,60,50,40};
+    u32 t = min(399u, max(50u, total)) - 50;
+    u32 h = min(199u, max(100u, highest)) - 100;
+    u32 i = t / 25;
+    u32 j = h / 10;
+    u32 x = total >= 400 ? 25 : raw[i] - (raw[i] - raw[i+1]) * (t % 25) / 25;
+    u32 y = highest >= 200 ? 40 : retained[j] - (retained[j] - retained[j+1]) * (h % 10) / 10;
+    return max(5u, (x * y + 500) / 1000);
+}
+
+// Order is HP, Defense, Sp. Defense. 500 * disparity is a common
+// denominator, so neither weights nor quota fractions need rounding.
+void CalculateConstructBases(u32 *bases, u32 highest)
+{
+    static const u8 weights[] = {100,85,65,45,30,20,15,10,5};
+    u32 lo = min(bases[0], min(bases[1], bases[2]));
+    u32 d = max(bases[0], max(bases[1], bases[2])) - lo;
+    u32 i = min(7u, d / 25);
+    u32 strongest = d >= 200 ? 25 : weights[i] * 5 - (weights[i] - weights[i+1]) * (d % 25) / 5;
+    u32 budget = ConstructBudget(bases[0] + bases[1] + bases[2], highest);
+    u32 numerator[3], gain[3], sum = 0, left = budget;
+
+    for (i = 0; i < 3; i++)
+    {
+        u32 w = 500 * max(1u, d) - (500 - strongest) * (bases[i] - lo);
+        sum += w;
+        numerator[i] = budget * w;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        gain[i] = numerator[i] / sum;
+        numerator[i] %= sum;
+        left -= gain[i];
+    }
+    // There are strictly more positive remainders than remaining points.
+    while (left)
+    {
+        u32 best = 0;
+        for (i = 1; i < 3; i++)
+            if (numerator[i] > numerator[best]
+                || (numerator[i] == numerator[best] && bases[i] > bases[best]))
+                best = i;
+        gain[best]++;
+        numerator[best] = 0;
+        left--;
+    }
+    for (i = 0; i < 3; i++)
+        bases[i] += gain[i];
+}
+
+// Construction belongs to the party member, including through Ally Switch.
+// Only the donor values captured by Transform belong to the deployment.
+u8 *ConstructState(enum BattlerId battler)
+{
+    return &gBattleStruct->construction[GetBattlerTrainer(battler)][gBattlerPartyIndexes[battler]];
+}
+
+static bool32 IsNativeConstruct(enum Species species)
+{
+    return species == SPECIES_ZYGARDE_10_POWER_CONSTRUCT || species == SPECIES_ZYGARDE_50_POWER_CONSTRUCT;
+}
+
+static void ConstructValues(struct Pokemon *owner, struct Pokemon *donor, enum Species species,
+                            u32 level, struct ConstructValues *out)
+{
+    u32 bases[] = {GetSpeciesBaseHP(GetMonData(owner, MON_DATA_SPECIES)),
+                   GetSpeciesBaseStat(species, STAT_DEF), GetSpeciesBaseStat(species, STAT_SPDEF)};
+    CalculateConstructBases(bases, max(GetSpeciesBaseStat(species, STAT_ATK), GetSpeciesBaseStat(species, STAT_SPATK)));
+    u32 iv = GetMonData(owner, MON_DATA_HYPER_TRAINED_HP) ? MAX_PER_STAT_IVS : GetMonData(owner, MON_DATA_HP_IV);
+    out->maxHP = (2 * bases[0] + iv + GetMonData(owner, MON_DATA_HP_EV) / 4) * level / 100 + level + 10;
+    out->def = CalculateBattleStatAtLevel(donor, STAT_DEF, bases[1], level);
+    out->spDef = CalculateBattleStatAtLevel(donor, STAT_SPDEF, bases[2], level);
+}
+
+static void SetConstructStats(enum BattlerId battler, struct BattlePokemon *bp, struct ConstructValues values,
+                              bool32 grant, bool32 scaled)
+{
+    if (scaled)
+    {
+        u32 factor = GetDynamaxLevelHPMultiplier(GetMonData(GetBattlerMon(battler), MON_DATA_DYNAMAX_LEVEL), FALSE);
+        values.maxHP = UQ_4_12_TO_INT(values.maxHP * factor + UQ_4_12_ROUND);
+    }
+    if (grant && values.maxHP > bp->maxHP)
+        bp->hp += values.maxHP - bp->maxHP;
+    bp->maxHP = values.maxHP;
+    bp->hp = min(bp->hp, bp->maxHP);
+    if (!bp->splitDefense)
+        *(bp->volatiles.powerTrick ? &bp->attack : &bp->defense) = values.def;
+    if (!gBattleStruct->battlerState[battler].guardSplit)
+        bp->spDefense = values.spDef;
+}
+
+static void StoreConstructHP(enum BattlerId battler)
+{
+    struct Pokemon *mon = GetBattlerMon(battler);
+    SetMonData(mon, MON_DATA_MAX_HP, &gBattleMons[battler].maxHP);
+    SetMonData(mon, MON_DATA_HP, &gBattleMons[battler].hp);
+}
+
+static void ApplyConstruction(enum BattlerId battler, struct BattlePokemon *bp, bool32 grant, bool32 scaled)
+{
+    struct Pokemon *mon = GetBattlerMon(battler);
+    struct ConstructValues values;
+    if (bp->volatiles.transformed)
+        values = gBattleStruct->constructDonor[battler];
+    else
+        ConstructValues(mon, mon, bp->species, bp->level, &values);
+    SetConstructStats(battler, bp, values, grant, scaled);
+    if (bp != &gBattleMons[battler])
+        return;
+    StoreConstructHP(battler);
+    if (!bp->volatiles.transformed)
+    {
+        SetMonData(mon, MON_DATA_DEF, &values.def);
+        SetMonData(mon, MON_DATA_SPDEF, &values.spDef);
+    }
+}
+
+// Recalculate a constructed player party member after EXP, even on the bench.
+// Keep normal level growth separate from the one-time construction grant.
+bool32 LevelUpConstruction(enum PartySlot slot)
+{
+    if (!(gBattleStruct->construction[B_TRAINER_PLAYER][slot] & CONSTRUCT_ACTIVE))
+        return FALSE;
+
+    struct Pokemon *mon = &gParties[B_TRAINER_PLAYER][slot];
+    u32 oldMax = mon->maxHP, hp = mon->hp;
+    bool32 transformed = FALSE;
+    CalculateMonStats(mon);
+    struct ConstructValues values;
+    ConstructValues(mon, mon, GetMonData(mon, MON_DATA_SPECIES), mon->level, &values);
+    for (u32 i = 0; i < gBattlersCount; i++)
+    {
+        if (GetBattlerTrainer(i) != B_TRAINER_PLAYER || gBattlerPartyIndexes[i] != slot)
+            continue;
+        if (gBattleMons[i].volatiles.transformed)
+        {
+            transformed = TRUE;
+            values = gBattleStruct->constructDonor[i];
+        }
+        if (GetActiveGimmick(i) == GIMMICK_DYNAMAX)
+        {
+            u32 factor = GetDynamaxLevelHPMultiplier(GetMonData(mon, MON_DATA_DYNAMAX_LEVEL), FALSE);
+            values.maxHP = UQ_4_12_TO_INT(values.maxHP * factor + UQ_4_12_ROUND);
+        }
+        break;
+    }
+    u32 growth = values.maxHP > oldMax ? values.maxHP - oldMax : 0;
+    gBattleScripting.levelUpHP = growth;
+    hp = hp ? min(hp + growth, values.maxHP) : 0;
+    SetMonData(mon, MON_DATA_MAX_HP, &values.maxHP);
+    SetMonData(mon, MON_DATA_HP, &hp);
+    if (!transformed)
+    {
+        SetMonData(mon, MON_DATA_DEF, &values.def);
+        SetMonData(mon, MON_DATA_SPDEF, &values.spDef);
+    }
+    return TRUE;
+}
+
+static bool32 ConstructReady(enum BattlerId battler, u32 hp)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    return hp && bp->hp && bp->maxHP && 2u * hp <= bp->maxHP
+        && !(*ConstructState(battler) & CONSTRUCT_SPENT)
+        && GetBattlerAbility(battler) == ABILITY_POWER_CONSTRUCT;
+}
+
+bool32 ProjectConstruction(enum BattlerId battler, u32 hp, struct BattlePokemon *out)
+{
+    if (!ConstructReady(battler, hp))
+        return FALSE;
+    *out = gBattleMons[battler];
+    out->hp = hp;
+    bool32 scaled = GetActiveGimmick(battler) == GIMMICK_DYNAMAX;
+    if (!out->volatiles.transformed && IsNativeConstruct(out->species))
+    {
+        struct Pokemon *mon = GetBattlerMon(battler);
+        enum Species species = SPECIES_ZYGARDE_COMPLETE;
+        u32 iv = GetMonData(mon, MON_DATA_HYPER_TRAINED_HP) ? MAX_PER_STAT_IVS : GetMonData(mon, MON_DATA_HP_IV);
+        u32 base = 2 * GetSpeciesBaseHP(species) + iv + GetMonData(mon, MON_DATA_HP_EV) / 4;
+        struct ConstructValues v = {
+            .maxHP = base * out->level / 100 + out->level + 10,
+            .def = CalculateBattleStatAtLevel(mon, STAT_DEF, GetSpeciesBaseStat(species, STAT_DEF), out->level),
+            .spDef = CalculateBattleStatAtLevel(mon, STAT_SPDEF, GetSpeciesBaseStat(species, STAT_SPDEF), out->level),
+        };
+        SetConstructStats(battler, out, v, TRUE, scaled);
+    }
+    else
+        ApplyConstruction(battler, out, TRUE, scaled);
+    return TRUE;
+}
+
+bool32 TryPowerConstruct(enum BattlerId battler)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!ConstructReady(battler, bp->hp))
+        return FALSE;
+    u8 *flags = ConstructState(battler);
+    if (!bp->volatiles.transformed && IsNativeConstruct(bp->species))
+    {
+        if (!TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END, ABILITY_POWER_CONSTRUCT))
+            return FALSE;
+        *flags = CONSTRUCT_SPENT | CONSTRUCT_PUBLIC | CONSTRUCT_NATIVE;
+        gBattleScripting.battler = battler;
+        gBattleScripting.abilityPopupOverwrite = ABILITY_POWER_CONSTRUCT;
+        BattleScriptCall(BattleScript_PowerConstruct);
+        return TRUE;
+    }
+    if (bp->species == SPECIES_ZYGARDE_COMPLETE)
+        return FALSE;
+    *flags = CONSTRUCT_SPENT | CONSTRUCT_PUBLIC | CONSTRUCT_ACTIVE;
+    if (bp->volatiles.transformed || bp->volatiles.overwrittenAbility)
+        *flags |= CONSTRUCT_TEMPORARY;
+    ApplyConstruction(battler, bp, TRUE, GetActiveGimmick(battler) == GIMMICK_DYNAMAX);
+    UpdateHealthboxAttribute(gHealthboxSpriteIds[battler], GetBattlerMon(battler), HEALTHBOX_ALL);
+    gBattleScripting.battler = battler;
+    BattleScriptCall(BattleScript_Constructed);
+    return TRUE;
+}
+
+void LeaveConstruction(enum BattlerId battler, bool32 force)
+{
+    u8 *flags = ConstructState(battler);
+    if (!force && !(*flags & (CONSTRUCT_TEMPORARY | CONSTRUCT_COPY)))
+        return;
+    if (*flags & CONSTRUCT_ACTIVE)
+    {
+        struct BattlePokemon *bp = &gBattleMons[battler];
+        struct Pokemon *mon = GetBattlerMon(battler);
+        CalculateMonStats(mon);
+        if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX)
+            ApplyDynamaxHPMultiplier(mon);
+        struct ConstructValues v = {mon->maxHP, mon->defense, mon->spDefense};
+        SetConstructStats(battler, bp, v, FALSE, FALSE);
+        StoreConstructHP(battler);
+    }
+    *flags &= CONSTRUCT_SPENT | CONSTRUCT_PUBLIC;
+}
+
+void CopyConstruction(enum BattlerId user, enum BattlerId target)
+{
+    struct BattlePokemon *bp = &gBattleMons[user];
+    u8 donor = *ConstructState(target);
+    u8 *flags = ConstructState(user);
+    if ((*flags & CONSTRUCT_NATIVE) && GetBattlerPartyState(user)->changedSpecies != SPECIES_NONE)
+    {
+        TryBattleFormChange(user, FORM_CHANGE_FAINT, ABILITY_POWER_CONSTRUCT);
+        UpdateHealthboxAttribute(gHealthboxSpriteIds[user], GetBattlerMon(user), HEALTHBOX_ALL);
+    }
+    if (*flags & CONSTRUCT_ACTIVE)
+    {
+        LeaveConstruction(user, TRUE);
+        UpdateHealthboxAttribute(gHealthboxSpriteIds[user], GetBattlerMon(user), HEALTHBOX_ALL);
+    }
+    *flags &= CONSTRUCT_SPENT | CONSTRUCT_PUBLIC;
+    *flags |= donor & (CONSTRUCT_SPENT | CONSTRUCT_PUBLIC);
+    if (donor & (CONSTRUCT_ACTIVE | CONSTRUCT_NATIVE | CONSTRUCT_COPY))
+    {
+        *flags |= CONSTRUCT_COPY;
+        if (donor & (CONSTRUCT_ACTIVE | CONSTRUCT_NATIVE) ? donor & CONSTRUCT_PUBLIC : donor & CONSTRUCT_PUBLIC_COPY)
+            *flags |= CONSTRUCT_PUBLIC_COPY;
+    }
+    // The ordinary Transform stat copy handles a constructed snapshot.
+    // Save the possible unconstructed hybrid now, before the donor departs.
+    if (!(*flags & CONSTRUCT_SPENT))
+        ConstructValues(GetBattlerMon(user), GetBattlerMon(target), gBattleMons[target].species,
+                        bp->level, &gBattleStruct->constructDonor[user]);
+}
+
+void RefreshConstruction(enum BattlerId battler, u32 hp, bool32 scaled)
+{
+    struct BattlePokemon *bp = &gBattleMons[battler];
+    if (!(*ConstructState(battler) & CONSTRUCT_ACTIVE))
+        return;
+    bp->hp = hp;
+    ApplyConstruction(battler, bp, FALSE, scaled);
+}
+
 
 u32 SchoolingBonus(u32 bst)
 {

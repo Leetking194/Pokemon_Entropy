@@ -1,4 +1,5 @@
 #include "global.h"
+#include "battle_util.h"
 #include "battle.h"
 #include "battle_anim.h"
 #include "battle_arena.h"
@@ -1457,11 +1458,13 @@ static void Task_GiveExpToMon(u8 taskId)
         {
             SetMonData(mon, MON_DATA_EXP, (B_LEVEL_UP_NOTIFICATION >= GEN_9) ? &expAfterGain : &nextLvlExp);
 
-            CalculateMonStats(mon);
-
-            // Reapply Dynamax HP multiplier after stats are recalculated.
-            if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && monId == gBattlerPartyIndexes[battler])
-                DynamaxModifyHPLevelUp(mon, battler, oldMaxHP);
+            if (!LevelUpConstruction(monId))
+            {
+                CalculateMonStats(mon);
+                // Reapply Dynamax HP multiplier after stats are recalculated.
+                if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && monId == gBattlerPartyIndexes[battler])
+                    DynamaxModifyHPLevelUp(mon, battler, oldMaxHP);
+            }
 
             gainedExp -= nextLvlExp - currExp;
             BtlController_EmitTwoReturnValues(battler, B_COMM_TO_ENGINE, RET_VALUE_LEVELED_UP, (B_LEVEL_UP_NOTIFICATION >= GEN_9) ? 0 : gainedExp);
@@ -1544,11 +1547,13 @@ static void Task_GiveExpWithExpBar(u8 taskId)
                 else
                     SetMonData(mon, MON_DATA_EXP, &expOnNextLvl);
 
-                CalculateMonStats(mon);
-
-                // Reapply Dynamax HP multiplier after stats are recalculated.
-                if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && monId == gBattlerPartyIndexes[battler])
-                    DynamaxModifyHPLevelUp(mon, battler, oldMaxHP);
+                if (!LevelUpConstruction(monId))
+                {
+                    CalculateMonStats(mon);
+                    // Reapply Dynamax HP multiplier after stats are recalculated.
+                    if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX && monId == gBattlerPartyIndexes[battler])
+                        DynamaxModifyHPLevelUp(mon, battler, oldMaxHP);
+                }
 
                 gainedExp -= expOnNextLvl - currExp;
                 BtlController_EmitTwoReturnValues(battler, B_COMM_TO_ENGINE, RET_VALUE_LEVELED_UP, (B_LEVEL_UP_NOTIFICATION >= GEN_9) ? 0 : gainedExp);

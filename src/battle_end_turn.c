@@ -1418,6 +1418,9 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
 
     enum Ability ability = cv->abilities[battler];
 
+    if (ability == ABILITY_POWER_CONSTRUCT || gBattleMons[battler].ability == ABILITY_POWER_CONSTRUCT)
+        return TryPowerConstruct(battler);
+
     if (TrySchoolingTransition(battler, ability, FALSE) || TryShieldsDownTransition(battler, ability, FALSE))
         return TRUE;
 
@@ -1431,9 +1434,6 @@ static bool32 HandleEndTurnFormChange(struct BattleCalcValues *cv, enum BattlerI
         gBattleScripting.abilityPopupOverwrite = ability; // To prevent the new form's ability from pop up
         switch (ability)
         {
-        case ABILITY_POWER_CONSTRUCT:
-            BattleScriptCall(BattleScript_PowerConstruct);
-            break;
         case ABILITY_HUNGER_SWITCH:
             BattleScriptCall(BattleScript_BattlerFormChangeNoPopup);
             break;

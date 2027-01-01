@@ -651,6 +651,22 @@ struct SchoolState
 };
 
 // Deployment history follows the occupant, even without the ability.
+enum ConstructFlags
+{
+    CONSTRUCT_SPENT = 1,
+    CONSTRUCT_PUBLIC = 2,
+    CONSTRUCT_ACTIVE = 4,
+    CONSTRUCT_TEMPORARY = 8,
+    CONSTRUCT_NATIVE = 16,
+    CONSTRUCT_COPY = 32,
+    CONSTRUCT_PUBLIC_COPY = 64,
+};
+
+struct ConstructValues
+{
+    u16 maxHP, def, spDef;
+};
+
 enum BattleBondFlags
 {
     BOND_SPENT = 1 << 0,
@@ -847,6 +863,8 @@ struct BattleStruct
     u8 shieldsFlags[MAX_BATTLERS_COUNT]; // replacement and pending presentation
     u8 publicShieldsDown[MAX_BATTLERS_COUNT]; // only witnessed live or fixed modes
     u8 battleBond[MAX_BATTLERS_COUNT]; // enum BattleBondFlags
+    u8 construction[MAX_BATTLE_TRAINERS][PARTY_SIZE];
+    struct ConstructValues constructDonor[MAX_BATTLERS_COUNT];
 };
 
 struct AiBattleData

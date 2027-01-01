@@ -874,6 +874,7 @@ const u8 *const gBattleStringsTable[STRINGID_COUNT] =
     [STRINGID_PKMNANGRY]                            = COMPOUND_STRING("{B_OPPONENT_MON1_NAME} is angry!"),
     [STRINGID_PKMNEATING]                           = COMPOUND_STRING("{B_OPPONENT_MON1_NAME} is eating!"),
     [STRINGID_ENTEREDMETEOR] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} entered\nMeteor Mode!"),
+    [STRINGID_CONSTRUCTED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} reinforced\nits defenses!"),
     [STRINGID_SCHOOLFORMED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} formed\na school!"),
     [STRINGID_SCHOOLDISPERSED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX}’s\nschool dispersed!"),
     [STRINGID_ENTEREDCORE] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} entered\nCore Mode!"),
