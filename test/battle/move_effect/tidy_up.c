@@ -1,5 +1,6 @@
 #include "global.h"
 #include "test/battle.h"
+#include "battle_script_commands.h"
 
 ASSUMPTIONS
 {
@@ -118,5 +119,48 @@ SINGLE_BATTLE_TEST("Tidy Up raises Attack and Speed by one after clearing hazard
     } THEN {
         EXPECT_EQ(player->statStages[STAT_ATK], DEFAULT_STAT_STAGE + 1);
         EXPECT_EQ(player->statStages[STAT_SPEED], DEFAULT_STAT_STAGE + 1);
+    }
+}
+
+SINGLE_BATTLE_TEST("Tidy Up ignores a stale substitute outside the current battle (ENG-027)")
+{
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+    } THEN {
+        // The previous doubles battle may have ended with a doll in slot 2.
+        EXPECT_EQ(gBattlersCount, 2);
+        struct BattlePokemon *unused = &gBattleMons[2];
+        bool32 saved = unused->volatiles.substitute;
+        u32 hp = unused->volatiles.substituteHP;
+        enum BattlerId scripting = gBattleScripting.battler;
+        unused->volatiles.substitute = TRUE;
+        unused->volatiles.substituteHP = 122;
+        bool32 found = TryTidyUpClear(FALSE);
+        unused->volatiles.substitute = saved;
+        unused->volatiles.substituteHP = hp;
+        gBattleScripting.battler = scripting;
+        EXPECT(!found);
+    }
+}
+
+DOUBLE_BATTLE_TEST("Tidy Up clears a live partner's substitute in doubles (ENG-027)")
+{
+    GIVEN {
+        PLAYER(SPECIES_WOBBUFFET);
+        PLAYER(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+        OPPONENT(SPECIES_WOBBUFFET);
+    } WHEN {
+        TURN { MOVE(playerRight, MOVE_SUBSTITUTE); }
+        TURN { MOVE(playerLeft, MOVE_TIDY_UP); }
+    } SCENE {
+        MESSAGE("Wobbuffet's substitute faded!");
+        MESSAGE("Tidying up complete!");
+    } THEN {
+        EXPECT(!playerRight->volatiles.substitute);
+        EXPECT(playerRight->volatiles.substituteHP == 0);
     }
 }

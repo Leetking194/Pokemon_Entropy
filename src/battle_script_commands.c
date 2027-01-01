@@ -4554,7 +4554,8 @@ bool32 TryTidyUpClear(bool32 clear)
     if (clearFound)
         return TRUE;
 
-    for (i = 0; i < MAX_BATTLERS_COUNT; i++)
+    // Only current battlers have controllers to finish a substitute fade.
+    for (i = 0; i < gBattlersCount; i++)
     {
         if (gBattleMons[i].volatiles.substitute)
         {
