@@ -1646,14 +1646,18 @@ const struct AbilityInfo gAbilitiesInfo[ABILITIES_COUNT] =
     [ABILITY_BATTLE_BOND] =
     {
         .name = _("Battle Bond"),
-        .description = COMPOUND_STRING("Changes form after a KO."),
         .aiRating = 6,
+#if B_BATTLE_BOND >= GEN_9
+        .description = COMPOUND_STRING("KO: Atk/SpA/Spe +1 once per entry."),
+#else
+        .description = COMPOUND_STRING("Changes form after a KO."),
         .cantBeCopied = TRUE,
         .cantBeSwapped = TRUE,
         .cantBeTraced = TRUE,
         .cantBeSuppressed = TRUE,
         .cantBeOverwritten = TRUE,
         .failsOnImposter = TRUE,
+#endif
     },
 
     [ABILITY_POWER_CONSTRUCT] =

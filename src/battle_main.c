@@ -2886,6 +2886,7 @@ static void BattleStartClearSetData(void)
 
 static void ClearSetDataOnLeave(enum BattlerId battlerLeavingField)
 {
+    gBattleStruct->battleBond[battlerLeavingField] = 0;
     RetireBattlerPresentation(battlerLeavingField);
 
     // Clear Rage Fist stacks
@@ -5367,6 +5368,7 @@ static void HandleEndTurn_FinishBattle(void)
         if (gTestRunnerEnabled)
             TestRunner_Battle_AfterLastTurn();
         memset(gBattleStruct->school, 0, sizeof(gBattleStruct->school));
+        memset(gBattleStruct->battleBond, 0, sizeof(gBattleStruct->battleBond));
 
         // Set Battle Controllers to BATTLE_CONTROLLER_NONE
         for (enum BattlerId i = 0; i < MAX_BATTLERS_COUNT; i++)

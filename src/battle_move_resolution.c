@@ -3254,6 +3254,15 @@ static void UpdateMoveDamage(struct BattleCalcValues *cv)
             }
 
             hpLost = hpBefore - gBattleMons[cv->battlerDef].hp;
+            // Snapshot suppression before faint processing (including Neutralizing Gas).
+            // Delayed attacks resolve their original party member before this point.
+            if (hpLost && hpLost == hpBefore && !cv->isStatusMove
+                && cv->abilities[cv->battlerAtk] == ABILITY_BATTLE_BOND
+                && GetConfig(B_BATTLE_BOND) >= GEN_9
+                && !IsBattlerAlly(cv->battlerAtk, cv->battlerDef)
+                && !gSpecialStatuses[cv->battlerAtk].attackerInParty
+                && IsBattlerPresent(cv->battlerAtk))
+                gBattleStruct->battleBond[cv->battlerAtk] |= BOND_KO;
             if (hpLost != 0)
                 gBattleStruct->innardsOutHpLost[cv->battlerDef] += hpLost;
 
@@ -5368,6 +5377,7 @@ static enum MoveEndResult MoveEndAbilityEffectFoesFainted(struct BattleCalcValue
     if (AbilityBattleEffects(ABILITYEFFECT_MOVE_END_FOES_FAINTED, cv->battlerAtk, cv->abilities[cv->battlerAtk], cv->move, TRUE))
         result = MOVEEND_RESULT_RUN_SCRIPT;
 
+    gBattleStruct->battleBond[cv->battlerAtk] &= ~BOND_KO;
     gBattleScripting.moveendState++;
     return result;
 }

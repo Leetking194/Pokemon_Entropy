@@ -2759,6 +2759,8 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     for (u32 i = 0; i < offsetof(struct BattlePokemon, pp); i++)
         battleMonAttacker[i] = battleMonTarget[i];
 
+    // Copy witnessed history separately. Never inherit a pending move.
+    gBattleStruct->battleBond[battlerAtk] |= gBattleStruct->battleBond[battlerDef] & (BOND_SPENT | BOND_PUBLIC);
     CopyStanceSnapshot(battlerAtk, battlerDef);
     PublishTransformTypes(battlerAtk, battlerDef);
     gBattleMons[battlerAtk].volatiles.overwrittenAbility = GetBattlerAbility(battlerDef);

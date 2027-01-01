@@ -449,6 +449,7 @@ static void StatChanged(struct BattleCalcValues *cv, struct StatChange *st, bool
 {
     AddBattlerMoveResultFlag(cv->battlerDef, MOVE_RESULT_STAT_CHANGED);
     gBattleScripting.battler = cv->battlerDef;
+    s8 previous = gBattleMons[cv->battlerDef].statStages[st->stat];
     gBattleMons[cv->battlerDef].statStages[st->stat] += st->stage;
 
     if (st->stage > 0)
@@ -461,6 +462,12 @@ static void StatChanged(struct BattleCalcValues *cv, struct StatChange *st, bool
         if (gBattleMons[cv->battlerDef].statStages[st->stat] < MIN_STAT_STAGE)
             gBattleMons[cv->battlerDef].statStages[st->stat] = MIN_STAT_STAGE;
     }
+
+    // Only the holder's own successful increase spends the activation.
+    if ((gBattleStruct->battleBond[cv->battlerDef] & BOND_RAISING)
+        && cv->battlerAtk == cv->battlerDef && cv->move == MOVE_NONE
+        && gBattleMons[cv->battlerDef].statStages[st->stat] > previous)
+        gBattleStruct->battleBond[cv->battlerDef] = BOND_SPENT | BOND_PUBLIC;
 
     if (cv->moveEffect == EFFECT_STOCKPILE && st->stage > 0)
     {
@@ -928,6 +935,7 @@ void ClearStatChangeValues(void)
 {
     for (enum BattlerId battler = 0; battler < gBattlersCount; battler++)
     {
+        gBattleStruct->battleBond[battler] &= ~BOND_RAISING;
         memset(gSpecialStatuses[battler].statStageQueue, 0, sizeof(gSpecialStatuses[battler].statStageQueue));
         gSpecialStatuses[battler].statStageAmount = 0;
     }

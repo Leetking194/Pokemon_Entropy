@@ -3242,6 +3242,74 @@ static s32 AI_GetWhichBattlerFasterOrTies(enum BattlerId battlerAtk, enum Battle
     return GetWhichBattlerFasterOrTies(&calcValues, ignoreChosenMoves);
 }
 
+// Called only for an already predicted KO. Use cached order and damage data.
+s32 AI_BattleBondKOValue(enum BattlerId user, enum BattlerId foe, enum Move move, bool32 faster)
+{
+    if (gAiLogicData->abilities[user] != ABILITY_BATTLE_BOND
+        || !BattlerHasAi(user) || gAiLogicData->aiPredictionInProgress
+        || GetConfig(B_BATTLE_BOND) < GEN_9
+        || (gBattleStruct->battleBond[user] & BOND_SPENT)
+        || IsBattlerAlly(user, foe) || IsSelfSacrificeEffect(move)
+        || GetMoveEffect(move) == EFFECT_FUTURE_SIGHT
+        || gBattleMons[foe].volatiles.destinyBond
+        || (!faster && CanTargetFaintAi(foe, user)))
+        return 0;
+
+    // Estimate known self-damage using the target's remaining HP for recoil.
+    u32 loss = 0;
+    u32 hp = GetNonDynamaxMaxHP(user);
+    enum BattleMoveEffects effect = GetMoveEffect(move);
+    if (effect == EFFECT_CHLOROBLAST || effect == EFFECT_MAX_HP_50_RECOIL)
+        loss = (hp + 1) / 2;
+    else if (effect == EFFECT_RECOIL)
+        loss = max(1, (gBattleMons[foe].hp * GetMoveRecoil(move) + 50) / 100);
+    if (gAiLogicData->holdEffects[user] == HOLD_EFFECT_LIFE_ORB)
+        loss += max(1, hp / 10);
+    if (AI_MoveMakesContact(user, foe, ABILITY_BATTLE_BOND, gAiLogicData->holdEffects[user], move))
+    {
+        if (gAiLogicData->holdEffects[foe] == HOLD_EFFECT_ROCKY_HELMET)
+            loss += max(1, hp / 6);
+        if (gAiLogicData->abilities[foe] == ABILITY_ROUGH_SKIN || gAiLogicData->abilities[foe] == ABILITY_IRON_BARBS)
+            loss += max(1, hp / 8);
+    }
+    if (loss >= gBattleMons[user].hp)
+        return 0;
+
+    enum BattlerId other = GetPartnerBattler(foe);
+    bool32 survivor = IsDoubleBattle() && IsBattlerAlive(other);
+    if (survivor && IsSpreadMove(AI_GetBattlerMoveTargetType(user, move))
+        && CanIndexMoveFaintTarget(user, other, gAiThinkingStruct->movesetIndex, AI_ATTACKING))
+    {
+        if (foe > other)
+            return 0;
+        survivor = FALSE;
+    }
+    if (!survivor && CountUsableSideMons(foe) == 0)
+        return 0;
+
+    const s8 *stages = gBattleMons[user].statStages;
+    s32 value = 0;
+    if (stages[STAT_ATK] < MAX_STAT_STAGE && HasMoveWithCategory(user, DAMAGE_CATEGORY_PHYSICAL))
+        value++;
+    if (stages[STAT_SPATK] < MAX_STAT_STAGE && HasMoveWithCategory(user, DAMAGE_CATEGORY_SPECIAL))
+        value++;
+
+    // Use the defeated foe as a speed benchmark only if no opponent remains in view.
+    u32 stage = stages[STAT_SPEED];
+    u32 speed = gAiLogicData->speedStats[user];
+    u32 benchmark = gAiLogicData->speedStats[survivor ? other : foe];
+    if (stage < MAX_STAT_STAGE && speed <= benchmark
+        && speed * gStatStageRatios[stage][1] * gStatStageRatios[stage + 1][0]
+           > benchmark * gStatStageRatios[stage][0] * gStatStageRatios[stage + 1][1])
+    {
+        if ((gFieldStatuses & STATUS_FIELD_TRICK_ROOM) && gFieldTimers.trickRoomTimer > 1)
+            value = max(0, value - 1);
+        else
+            value++;
+    }
+    return value;
+}
+
 static s32 AI_TryToFaint(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, s32 score)
 {
     enum MoveSlot movesetIndex = gAiThinkingStruct->movesetIndex;
@@ -3261,6 +3329,12 @@ static s32 AI_TryToFaint(enum BattlerId battlerAtk, enum BattlerId battlerDef, e
             ADJUST_SCORE(FAST_KILL);
         else
             ADJUST_SCORE(SLOW_KILL);
+        if (gAiLogicData->abilities[battlerAtk] == ABILITY_BATTLE_BOND)
+        {
+            s32 bonus = AI_BattleBondKOValue(battlerAtk, battlerDef, move, aiIsFaster);
+            if (bonus)
+                ADJUST_SCORE(bonus);
+        }
     }
     else if (CanTargetFaintAi(battlerDef, battlerAtk)
             && AI_GetWhichBattlerFasterOrTies(battlerAtk, battlerDef, TRUE) != AI_IS_FASTER

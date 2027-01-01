@@ -4668,15 +4668,16 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
             break;
         case ABILITY_BATTLE_BOND:
             {
-                if (NoAliveMonsForEitherParty()
-                 || NumFaintedBattlersByAttacker(battler) == 0)
-                    break;
-
-                if (GetBattlerPartyState(battler)->battleBondBoost || gBattleMons[battler].species != SPECIES_GRENINJA_BATTLE_BOND)
+                if (NoAliveMonsForEitherParty())
                     break;
 
                 if (GetConfig(B_BATTLE_BOND) < GEN_9)
                 {
+                    if (GetBattlerPartyState(battler)->battleBondBoost
+                        || gBattleMons[battler].species != SPECIES_GRENINJA_BATTLE_BOND
+                        || NumFaintedBattlersByAttacker(battler) == 0)
+                        break;
+
                     gLastUsedAbility = ability;
                     GetBattlerPartyState(battler)->battleBondBoost = TRUE;
                     PREPARE_SPECIES_BUFFER(gBattleTextBuff1, gBattleMons[battler].species);
@@ -4686,19 +4687,26 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
                 }
                 else
                 {
-                    if (CompareStat(battler, STAT_ATK, MAX_STAT_STAGE, CMP_LESS_THAN, ability))
-                        SetStatChange(battler, STAT_ATK, 1);
-                    if (CompareStat(battler, STAT_SPATK, MAX_STAT_STAGE, CMP_LESS_THAN, ability))
-                        SetStatChange(battler, STAT_SPATK, 1);
-                    if (CompareStat(battler, STAT_SPEED, MAX_STAT_STAGE, CMP_LESS_THAN, ability))
-                        SetStatChange(battler, STAT_SPEED, 1);
+                    if ((gBattleStruct->battleBond[battler] & (BOND_KO | BOND_SPENT)) != BOND_KO
+                        || !IsBattlerPresent(battler)
+                        || GetBattlerAbility(battler) != ABILITY_BATTLE_BOND)
+                        break;
 
-                    if (gSpecialStatuses[battler].statStageAmount > 0)
+                    static const u8 stats[] = {STAT_ATK, STAT_SPATK, STAT_SPEED};
+                    bool32 queued = FALSE;
+                    for (u32 i = 0; i < ARRAY_COUNT(stats); i++)
+                    {
+                        if (CompareStat(battler, stats[i], MAX_STAT_STAGE, CMP_LESS_THAN, ability))
+                        {
+                            SetStatChange(battler, stats[i], 1);
+                            queued = TRUE;
+                        }
+                    }
+                    if (queued)
                     {
                         gLastUsedAbility = ability;
                         gEffectBattler = gBattlerAbility = battler;
-
-                        GetBattlerPartyState(battler)->battleBondBoost = TRUE;
+                        gBattleStruct->battleBond[battler] |= BOND_RAISING;
                         BattleScriptCall(BattleScript_AbilityStatChange);
                         effect = TRUE;
                     }
@@ -11998,6 +12006,7 @@ void ClearDamageCalcResults(void)
         gBattleStruct->moveResultFlags[battler] = 0;
         gBattleStruct->passiveHpUpdate[battler] = 0;
         gSpecialStatuses[battler].criticalHit = FALSE;
+        gBattleStruct->battleBond[battler] &= ~(BOND_KO | BOND_RAISING);
         gSpecialStatuses[battler].damagedByAttack = FALSE;
         gSpecialStatuses[battler].disguiseBroke = FALSE;
         gSpecialStatuses[battler].iceFaceBroke = FALSE;

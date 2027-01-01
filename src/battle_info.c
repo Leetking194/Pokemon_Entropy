@@ -466,6 +466,11 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Schooling - Active (Copied)"),
         COMPOUND_STRING("Retains copied Schooling stats without further HP-based transitions.")
     },
+    [INFO_BATTLE_BOND_SPENT] =
+    {
+        COMPOUND_STRING("Battle Bond - Spent"),
+        COMPOUND_STRING("Battle Bond cannot activate again until this Pokémon leaves the field.")
+    },
     [INFO_SHIELDS_METEOR] =
     {
         COMPOUND_STRING("Meteor Mode"),
@@ -2732,6 +2737,9 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_IDENTIFIED, vol->miracleEye, side);
     TryAddActiveStatus(INFO_SUBSTITUTE, vol->substitute, side);
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
+    if (gBattleStruct->battleBond[battler] & (BattleInfo_IsLocalBattler(battler) ? BOND_SPENT : BOND_PUBLIC))
+        TryAddActiveStatus(INFO_BATTLE_BOND_SPENT, TRUE, side);
+
     const struct SchoolState *school = &gBattleStruct->school[battler];
     enum PublicSchool evidence = school->visible;
     if (BattleInfo_IsLocalBattler(battler))
@@ -4836,7 +4844,7 @@ struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
 bool32 ShieldsLabelsFit(void);
 bool32 ShieldsLabelsFit(void)
 {
-    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_SCHOOLING_COPIED; i++)
+    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_BATTLE_BOND_SPENT; i++)
     {
         const struct BattleInfoEffectData *data = &sBattleInfoEffects[i];
         if (GetStringWidth(FONT_SHORT_NARROWER, data->name, 0) > B_INFO_DETAIL_EFFECTS_WIN_W * 8 - 10)
