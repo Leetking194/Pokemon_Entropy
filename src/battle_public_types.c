@@ -94,6 +94,18 @@ struct PublicDefense GetPublicDefense(enum BattlerId battler)
     return ProjectPublicDefense(gBattleStruct->publicTypes[battler]);
 }
 
+// Unlike display icons, a primary-type move cannot fill an expended slot
+// from the second type. Keep the same visibility checks as GetPublicDefense.
+enum Type GetPublicPrimaryType(enum BattlerId battler)
+{
+    if (!GetPublicDefense(battler).available)
+        return TYPE_NONE;
+    u8 type = DefensiveSlots(gBattleStruct->publicTypes[battler]).core[0];
+    if (type == PUBLIC_TYPE_ABSENT)
+        return TYPE_MYSTERY;
+    return type == PUBLIC_TYPE_UNKNOWN ? TYPE_NONE : type;
+}
+
 void PublishBattlerIntroduction(enum BattlerId battler, enum Species species)
 {
     if ((u32)battler >= gBattlersCount || battler >= MAX_BATTLERS_COUNT)

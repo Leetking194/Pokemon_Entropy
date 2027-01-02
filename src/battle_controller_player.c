@@ -1748,6 +1748,18 @@ static void MoveSelectionDisplayPPNumber(enum BattlerId battler)
     BattlePutTextOnWindow(gDisplayedStringBattle, B_WIN_PP_REMAINING);
 }
 
+static enum Type PreviewHuntingStrike(enum BattlerId battler, enum Ability ability)
+{
+    if (IsGimmickSelected(battler, GIMMICK_TERA) && ability != ABILITY_NORMALIZE
+     && !gBattleMons[battler].volatiles.electrified)
+    {
+        enum Type tera = GetBattlerTeraType(battler);
+        if (tera != TYPE_STELLAR)
+            return tera == TYPE_NORMAL && (gFieldStatuses & STATUS_FIELD_ION_DELUGE) ? TYPE_ELECTRIC : tera;
+    }
+    return HuntingStrikeType(battler, ability);
+}
+
 static void MoveSelectionDisplayMoveType(enum BattlerId battler)
 {
     u8 *txtPtr, *end;
@@ -1758,7 +1770,13 @@ static void MoveSelectionDisplayMoveType(enum BattlerId battler)
     enum Type type = GetMoveType(move);
     enum BattleMoveEffects effect = GetMoveEffect(move);
 
-    if (effect == EFFECT_TERA_BLAST)
+    if (move == MOVE_HUNTING_STRIKE)
+    {
+        type = PreviewHuntingStrike(battler, GetBattlerAbility(battler));
+        if (type == TYPE_MYSTERY && (GetActiveGimmick(battler) == GIMMICK_DYNAMAX || IsGimmickSelected(battler, GIMMICK_DYNAMAX)))
+            type = TYPE_NORMAL;
+    }
+    else if (effect == EFFECT_TERA_BLAST)
     {
         if (IsGimmickSelected(battler, GIMMICK_TERA) || GetActiveGimmick(battler) == GIMMICK_TERA)
             type = GetBattlerTeraType(battler);
@@ -1807,12 +1825,13 @@ static void MoveSelectionDisplayMoveDescription(enum BattlerId battler)
     enum Move move = moveInfo->moves[gMoveSelectionCursor[battler]];
     u16 pwr = GetMovePower(move);
     u16 acc = GetMoveAccuracy(move);
-    enum DamageCategory cat = GetBattleMoveCategory(move);
+    enum DamageCategory cat = move == MOVE_HUNTING_STRIKE ? HuntingStrikeCategory(battler) : GetBattleMoveCategory(move);
 
     if (GetActiveGimmick(battler) == GIMMICK_DYNAMAX || IsGimmickSelected(battler, GIMMICK_DYNAMAX))
     {
-        pwr = GetMaxMovePower(move, move);
+        enum Move baseMove = move;
         move = GetMaxMove(battler, move);
+        pwr = GetMaxMovePower(baseMove, baseMove == MOVE_HUNTING_STRIKE ? move : baseMove);
         acc = 0;
     }
 
@@ -2508,6 +2527,8 @@ static enum Type PreviewLocalType(enum BattlerId b, enum Move move, struct Battl
 {
     const struct BattlePokemon *mon = &gBattleMons[b];
     enum Type type = GetMoveType(move);
+    if (move == MOVE_HUNTING_STRIKE)
+        return PreviewHuntingStrike(b, effects.ability);
     enum Type tera = PreviewLocalTera(b);
     enum BattleMoveEffects effect = GetMoveEffect(move);
     switch (effect)
@@ -2599,6 +2620,13 @@ static struct PreviewAttack PreviewOfferedAttack(enum BattlerId b, enum Move mov
         enum Move signature = GetSignatureZMove(move, gBattleMons[b].species, effects.item);
         if (signature != MOVE_NONE)
             move = signature;
+        else if (move == MOVE_HUNTING_STRIKE)
+        {
+            type = HuntingStrikeType(b, effects.ability);
+            if (type == TYPE_MYSTERY || type != GetItemSecondaryId(effects.item))
+                return (struct PreviewAttack){0};
+            move = gTypesInfo[type].zMove;
+        }
         else if (GetMoveType(move) == GetItemSecondaryId(effects.item))
             move = GetTypeBasedZMove(move);
         else
@@ -2615,7 +2643,11 @@ static struct PreviewAttack PreviewOfferedAttack(enum BattlerId b, enum Move mov
         // G-Max counterparts use the same chart type and discard the base
         // move's secondary chart rules too. No speculative form lookup.
         if (move != MOVE_STRUGGLE && (GetActiveGimmick(b) == GIMMICK_DYNAMAX || IsGimmickSelected(b, GIMMICK_DYNAMAX)))
+        {
+            if (move == MOVE_HUNTING_STRIKE && type == TYPE_MYSTERY)
+                type = TYPE_NORMAL;
             move = type < NUMBER_OF_MON_TYPES ? gTypesInfo[type].maxMove : MOVE_NONE;
+        }
     }
     if (move == MOVE_NONE || move == MOVE_PRESENT || type == TYPE_NONE || type >= NUMBER_OF_MON_TYPES)
         return (struct PreviewAttack){0};

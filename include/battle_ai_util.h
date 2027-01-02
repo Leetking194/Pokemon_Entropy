@@ -189,6 +189,7 @@ bool32 IsAdditionalEffectBlocked(enum BattlerId battlerAtk, enum Ability ability
 bool32 AI_StanceAllyActsFirst(enum BattlerId ally, enum BattlerId other, enum Move status, enum Move otherMove);
 bool32 AI_HasCommittedStanceAlly(enum BattlerId holder);
 s32 AI_BattleBondKOValue(enum BattlerId user, enum BattlerId foe, enum Move move, bool32 faster);
+s32 AI_MissileScore(enum BattlerId user, enum BattlerId target, enum Move move);
 s32 AI_StanceExposureScore(enum BattlerId holder, enum BattlerId target, enum Move move);
 u32 AI_StanceIncomingDamage(enum BattlerId holder, enum BattlerId foe, enum Move action, enum Move incoming);
 struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef);

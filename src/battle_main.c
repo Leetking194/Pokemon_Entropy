@@ -3059,6 +3059,7 @@ void SwitchInClearSetData(enum BattlerId battlerLeavingField, struct Volatiles *
 
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
+    gBattleStruct->missile[battlerLeavingField] = MISSILE_EMPTY;
 
     // Clear selected party ID so Revival Blessing doesn't get confused.
     gSelectedMonPartyId = PARTY_SLOT_NONE;
@@ -3102,6 +3103,7 @@ void FaintClearSetData(enum BattlerId battlerLeavingField)
     ResetVirtualModeState(battlerLeavingField);
     gBattleStruct->forecast[battlerLeavingField] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerLeavingField].multitypeOverridden = FALSE;
+    gBattleStruct->missile[battlerLeavingField] = MISSILE_EMPTY;
     bool32 keepTransformed = gBattleMons[battlerLeavingField].volatiles.transformed;
     enum Species originalSpecies = gBattleMons[battlerLeavingField].volatiles.transformedMonSpecies;
     memset(&gBattleMons[battlerLeavingField].volatiles, 0, sizeof(struct Volatiles));
@@ -5548,6 +5550,8 @@ void RunBattleScriptCommands(void)
 enum Type TrySetAteType(enum Move move, enum BattlerId battlerAtk, enum Ability attackerAbility)
 {
     enum Type ateType = TYPE_NONE;
+    if (move == MOVE_HUNTING_STRIKE)
+        return TYPE_NONE;
 
     switch (GetMoveEffect(move))
     {
@@ -5595,6 +5599,18 @@ enum Type TrySetAteType(enum Move move, enum BattlerId battlerAtk, enum Ability 
     return ateType;
 }
 
+// Read the effective first slot only. GetBattlerTypes handles Tera and Roost.
+enum Type HuntingStrikeType(enum BattlerId battler, enum Ability ability)
+{
+    enum Type types[3];
+    GetBattlerTypes(battler, FALSE, types);
+    enum Type type = ability == ABILITY_NORMALIZE ? TYPE_NORMAL : types[0];
+    if (gBattleMons[battler].volatiles.electrified
+     || (type == TYPE_NORMAL && (gFieldStatuses & STATUS_FIELD_ION_DELUGE)))
+        return TYPE_ELECTRIC;
+    return type == TYPE_NONE ? TYPE_MYSTERY : type;
+}
+
 // Returns TYPE_NONE if type doesn't change.
 enum Type GetDynamicMoveType(struct Pokemon *mon, enum Move move, enum BattlerId battler, enum Ability ability, enum HoldEffect holdEffect, enum MonState state)
 {
@@ -5626,6 +5642,13 @@ enum Type GetDynamicMoveType(struct Pokemon *mon, enum Move move, enum BattlerId
         types[1] = itemType != TYPE_NONE ? itemType : GetSpeciesType(species, 1);
         types[2] = TYPE_MYSTERY;
         gimmick = GIMMICK_NONE;
+    }
+
+    if (move == MOVE_HUNTING_STRIKE)
+    {
+        if (state != MON_IN_BATTLE)
+            return ability == ABILITY_NORMALIZE ? TYPE_NORMAL : types[0];
+        return HuntingStrikeType(battler, ability);
     }
 
     switch (moveEffect)
@@ -5842,6 +5865,7 @@ void SetTypeBeforeUsingMove(enum Move move, enum BattlerId battler, enum Ability
 
     gBattleStruct->dynamicMoveType = TYPE_NONE;
     gBattleStruct->dynamicMoveCategory = DAMAGE_CATEGORY_NONE;
+    gBattleStruct->huntingStrikeSnapshot = MOVE_NONE;
     gBattleStruct->battlerState[battler].ateBoost = FALSE;
     gSpecialStatuses[battler].gemBoost = FALSE;
 
@@ -5861,6 +5885,10 @@ void SetTypeBeforeUsingMove(enum Move move, enum BattlerId battler, enum Ability
     if ((gFieldStatuses & STATUS_FIELD_ION_DELUGE && moveType == TYPE_NORMAL)
      || gBattleMons[battler].volatiles.electrified)
         gBattleStruct->dynamicMoveType = TYPE_ELECTRIC;
+
+    if (move == MOVE_HUNTING_STRIKE && ability == ABILITY_NORMALIZE
+     && GetActiveGimmick(battler) != GIMMICK_DYNAMAX && GetActiveGimmick(battler) != GIMMICK_Z_MOVE)
+        gBattleStruct->battlerState[battler].ateBoost = TRUE;
 
     // Check if a gem should activate.
     u32 effect = GetMoveEffect(move);

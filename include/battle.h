@@ -675,6 +675,16 @@ enum BattleBondFlags
     BOND_RAISING = 1 << 3,
 };
 
+enum MissilePayload
+{
+    MISSILE_EMPTY,
+    MISSILE_ARROKUDA,
+    MISSILE_PIKACHU,
+    MISSILE_MASK = 3,
+    MISSILE_PUBLIC = 4,
+    MISSILE_DORMANT = 8,
+};
+
 struct BattleStruct
 {
     struct BattlerState battlerState[MAX_BATTLERS_COUNT];
@@ -797,6 +807,7 @@ struct BattleStruct
     enum FlungItem flungItem:2;
     enum PartySlot itemPartyIndex[MAX_BATTLERS_COUNT];
     enum MoveSlot itemMoveIndex[MAX_BATTLERS_COUNT];
+    enum Move huntingStrikeSnapshot; // Scope the dynamic category to this execution ID.
     s32 aiDelayTimer; // Counts number of frames AI takes to choose an action.
     s32 aiDelayFrames; // Number of frames it took to choose an action.
     s32 aiDelayCycles; // Number of cycles it took to choose an action.
@@ -865,6 +876,7 @@ struct BattleStruct
     u8 battleBond[MAX_BATTLERS_COUNT]; // enum BattleBondFlags
     u8 construction[MAX_BATTLE_TRAINERS][PARTY_SIZE];
     struct ConstructValues constructDonor[MAX_BATTLERS_COUNT];
+    u8 missile[MAX_BATTLERS_COUNT]; // Occupant, not party or copied form.
 };
 
 struct AiBattleData
@@ -1324,6 +1336,23 @@ static inline bool32 IsBattlerPresent(enum BattlerId battler)
         return FALSE;
     else
         return TRUE;
+}
+
+static inline u32 MissileFor(enum BattlerId battler, bool32 local)
+{
+    u32 value = gBattleStruct->missile[battler];
+    if ((!local && !(value & MISSILE_PUBLIC)) || (value & MISSILE_MASK) == MISSILE_MASK)
+        return MISSILE_EMPTY;
+    // Directly injected native endpoints also have real prey. A copied
+    // species is never evidence of a functional payload.
+    if (local && !value && !gBattleMons[battler].volatiles.transformed)
+    {
+        if (gBattleMons[battler].species == SPECIES_CRAMORANT_GULPING)
+            return MISSILE_ARROKUDA;
+        if (gBattleMons[battler].species == SPECIES_CRAMORANT_GORGING)
+            return MISSILE_PIKACHU;
+    }
+    return value & MISSILE_MASK;
 }
 
 static inline bool32 IsBattlerTurnDamaged(enum BattlerId battler, enum SubCheck subCheck)

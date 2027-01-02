@@ -46,6 +46,7 @@ struct __attribute__((packed)) PublicDefense
 
 struct PublicDefense ProjectPublicDefense(struct PublicTypeRecord record);
 struct PublicDefense GetPublicDefense(enum BattlerId battler);
+enum Type GetPublicPrimaryType(enum BattlerId battler);
 void PublishBattlerIntroduction(enum BattlerId battler, enum Species species);
 void ExchangeBattlerPresentations(enum BattlerId first, enum BattlerId second);
 void RetireBattlerPresentation(enum BattlerId battler);

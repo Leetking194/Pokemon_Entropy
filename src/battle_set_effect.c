@@ -2724,6 +2724,7 @@ void TryTransformBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef)
     gBattleStruct->forecast[battlerAtk] = (struct ForecastState){0};
     gBattleStruct->battlerState[battlerAtk].multitypeOverridden = FALSE;
     CopyConstruction(battlerAtk, battlerDef);
+    gBattleStruct->missile[battlerAtk] = MISSILE_EMPTY;
     gBattleMons[battlerAtk].volatiles.transformed = TRUE;
     gBattleMons[battlerAtk].volatiles.disabledMove = MOVE_NONE;
     gBattleMons[battlerAtk].volatiles.disableTimer = 0;
@@ -3272,6 +3273,13 @@ static void HandleSetEffectSkillSwap(struct BattleCalcValues *cv, struct SetEffe
         OverwriteBattlerAbility(cv->battlerAtk, gLastUsedAbility);
         RecordAbilityBattle(se->effectBattler, abilityAtk);
         RecordAbilityBattle(cv->battlerAtk, abilityDef);
+        // Skill Swap publicly exchanges abilities, never ammunition.
+        if (gBattleStruct->missile[se->effectBattler] & MISSILE_PUBLIC)
+            gBattleStruct->missile[se->effectBattler] = (gBattleStruct->missile[se->effectBattler] & ~MISSILE_DORMANT)
+                | (abilityAtk == ABILITY_GULP_MISSILE ? 0 : MISSILE_DORMANT);
+        if (gBattleStruct->missile[cv->battlerAtk] & MISSILE_PUBLIC)
+            gBattleStruct->missile[cv->battlerAtk] = (gBattleStruct->missile[cv->battlerAtk] & ~MISSILE_DORMANT)
+                | (abilityDef == ABILITY_GULP_MISSILE ? 0 : MISSILE_DORMANT);
 
         if (isAlly)
             BattleScriptPushAndSet(se->script, BattleScript_MoveEffectSkillSwapAfterAbilityPopUp);

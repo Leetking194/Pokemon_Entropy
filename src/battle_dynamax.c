@@ -242,8 +242,13 @@ static enum Move GetTypeBasedMaxMove(enum BattlerId battler, enum Type type)
 enum Move GetMaxMove(enum BattlerId battler, enum Move baseMove)
 {
     enum Type moveType;
-    SetTypeBeforeUsingMove(baseMove, battler, GetBattlerAbility(battler), GetBattlerHoldEffect(battler));
-    moveType = GetBattleMoveType(baseMove);
+    if (baseMove == MOVE_HUNTING_STRIKE)
+        moveType = HuntingStrikeType(battler, GetBattlerAbility(battler));
+    else
+    {
+        SetTypeBeforeUsingMove(baseMove, battler, GetBattlerAbility(battler), GetBattlerHoldEffect(battler));
+        moveType = GetBattleMoveType(baseMove);
+    }
 
     if (baseMove == MOVE_NONE) // for move display
         return MOVE_NONE;
@@ -254,6 +259,8 @@ enum Move GetMaxMove(enum BattlerId battler, enum Move baseMove)
     if (GetMoveCategory(baseMove) == DAMAGE_CATEGORY_STATUS)
         return MOVE_MAX_GUARD;
 
+    if (baseMove == MOVE_HUNTING_STRIKE && moveType == TYPE_MYSTERY)
+        return MOVE_MAX_STRIKE;
     return GetTypeBasedMaxMove(battler, moveType);
 }
 
@@ -288,7 +295,7 @@ u32 GetMaxMovePower(enum Move baseMove, enum Move move)
     }
 
     enum MaxPowerTier tier = GetMaxPowerTier(baseMove);
-    enum Type moveType = GetMoveType(baseMove);
+    enum Type moveType = GetMoveType(baseMove == MOVE_HUNTING_STRIKE ? move : baseMove);
     if (moveType == TYPE_FIGHTING
      || moveType == TYPE_POISON
      || baseMove == MOVE_MULTI_ATTACK)

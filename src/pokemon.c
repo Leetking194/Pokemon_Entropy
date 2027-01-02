@@ -6129,19 +6129,12 @@ enum Species GetFormChangeTargetSpecies_Internal(struct FormChangeContext ctx)
             if (ctx.ability == formChanges[i].param1
                 && gCurrentMove == formChanges[i].param4)
             {
-                // We multiply by 100 to make sure that integer division doesn't mess with the health check.
-                u32 hpCheck = ctx.hp * 100 * 100 / ctx.maxHP;
-                switch (formChanges[i].param2)
-                {
-                case HP_HIGHER_THAN:
-                    if (hpCheck > formChanges[i].param3 * 100)
-                        targetSpecies = formChanges[i].targetSpecies;
-                    break;
-                case HP_LOWER_EQ_THAN:
-                    if (hpCheck <= formChanges[i].param3 * 100)
-                        targetSpecies = formChanges[i].targetSpecies;
-                    break;
-                }
+                // Compare the exact HP fraction, including odd maximum HP.
+                u32 hp = (u32)ctx.hp * 100;
+                u32 threshold = (u32)ctx.maxHP * formChanges[i].param3;
+                if ((formChanges[i].param2 == HP_HIGHER_THAN && hp > threshold)
+                 || (formChanges[i].param2 == HP_LOWER_EQ_THAN && hp <= threshold))
+                    targetSpecies = formChanges[i].targetSpecies;
             }
             break;
         case FORM_CHANGE_BATTLE_HP_PERCENT_TURN_END:

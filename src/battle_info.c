@@ -476,6 +476,11 @@ static const struct BattleInfoEffectData sBattleInfoEffects[INFO_COUNT] =
         COMPOUND_STRING("Power Construct (Copied)"),
         COMPOUND_STRING("Copied defensive enhancements without increased maximum HP.")
     },
+    [INFO_ARROKUDA] = { COMPOUND_STRING("Caught: Arrokuda"), COMPOUND_STRING("On hit: 1/4 base max HP and Defense -1.") },
+    [INFO_PIKACHU] = { COMPOUND_STRING("Caught: Pikachu"), COMPOUND_STRING("On hit: 1/4 base max HP and paralysis.") },
+    [INFO_FISH_ASLEEP] = { COMPOUND_STRING("Arrokuda (idle)"), COMPOUND_STRING("Dormant until Gulp Missile returns.") },
+    [INFO_MOUSE_ASLEEP] = { COMPOUND_STRING("Pikachu (idle)"), COMPOUND_STRING("Dormant until Gulp Missile returns.") },
+    [INFO_COPIED_PREY] = { COMPOUND_STRING("Copied form"), COMPOUND_STRING("Copied appearance does not grant prey.") },
     [INFO_CONSTRUCT_SPENT] =
     {
         COMPOUND_STRING("Power Construct - Spent"),
@@ -2754,6 +2759,20 @@ static void Detail_BuildActiveEffectsForBattler(void)
     TryAddActiveStatus(INFO_TRANSFORMED, vol->transformed, side);
     u8 construction = *ConstructState(battler);
     bool32 local = BattleInfo_IsLocalBattler(battler);
+    u32 prey = MissileFor(battler, local);
+    if (prey)
+    {
+        bool32 dormant = local ? InspectBattlerEffects(battler).ability != ABILITY_GULP_MISSILE
+                               : (gBattleStruct->missile[battler] & MISSILE_DORMANT) != 0;
+        if (prey == MISSILE_ARROKUDA)
+            TryAddActiveStatus(dormant ? INFO_FISH_ASLEEP : INFO_ARROKUDA, TRUE, side);
+        else
+            TryAddActiveStatus(dormant ? INFO_MOUSE_ASLEEP : INFO_PIKACHU, TRUE, side);
+    }
+    else if (vol->transformed && gBattleStruct->illusion[battler].state == ILLUSION_OFF
+          && (gBattleMons[battler].species == SPECIES_CRAMORANT_GULPING
+           || gBattleMons[battler].species == SPECIES_CRAMORANT_GORGING))
+        TryAddActiveStatus(INFO_COPIED_PREY, TRUE, side);
     if (construction & (local ? CONSTRUCT_COPY : CONSTRUCT_PUBLIC_COPY))
         TryAddActiveStatus(INFO_CONSTRUCT_COPIED, TRUE, side);
     else if (construction & (local ? CONSTRUCT_SPENT : CONSTRUCT_PUBLIC))
@@ -4865,7 +4884,7 @@ struct BattleInfoTypeSample SampleBattleInfoTypes(enum BattlerId battler)
 bool32 ShieldsLabelsFit(void);
 bool32 ShieldsLabelsFit(void)
 {
-    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_CONSTRUCT_SPENT; i++)
+    for (u32 i = INFO_SHIELDS_METEOR; i <= INFO_COPIED_PREY; i++)
     {
         const struct BattleInfoEffectData *data = &sBattleInfoEffects[i];
         if (GetStringWidth(FONT_SHORT_NARROWER, data->name, 0) > B_INFO_DETAIL_EFFECTS_WIN_W * 8 - 10)

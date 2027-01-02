@@ -1,6 +1,7 @@
 #include "global.h"
 #include "main.h"
 #include "battle.h"
+#include "constants/hold_effects.h"
 #include "battle_anim.h"
 #include "frontier_util.h"
 #include "battle_message.h"
@@ -4285,6 +4286,17 @@ static void PrintContestMoveDescription(u8 moveSlot)
     }
 }
 
+static enum BattlerId HuntingStrikeSummaryUser(void)
+{
+    if (gMain.inBattle && gBattleStruct != NULL && !BXPY_ShouldHideEnemyMoves(sMonSummaryScreen->mode))
+    {
+        for (u32 b = 0; b < gBattlersCount; b++)
+            if (IsOnPlayerSide(b) && gBattlerPartyIndexes[b] == sMonSummaryScreen->curMonIndex)
+                return b;
+    }
+    return MAX_BATTLERS_COUNT;
+}
+
 static void PrintMoveDetails(enum Move move)
 {
     u8 windowId = AddWindowFromTemplateList(sPageMovesTemplate, PSS_DATA_WINDOW_MOVE_DESCRIPTION);
@@ -4294,7 +4306,19 @@ static void PrintMoveDetails(enum Move move)
         if (sMonSummaryScreen->currPageIndex == PSS_PAGE_BATTLE_MOVES)
         {
             if (B_SHOW_CATEGORY_ICON == TRUE)
-                ShowCategoryIcon(GetBattleMoveCategory(move));
+            {
+                enum DamageCategory category = GetBattleMoveCategory(move);
+                if (move == MOVE_HUNTING_STRIKE && !BXPY_ShouldHideEnemyMoves(sMonSummaryScreen->mode))
+                {
+                    struct Pokemon *mon = &sMonSummaryScreen->currentMon;
+                    category = GetMonData(mon, MON_DATA_ATK) >= GetMonData(mon, MON_DATA_SPATK)
+                             ? DAMAGE_CATEGORY_PHYSICAL : DAMAGE_CATEGORY_SPECIAL;
+                    enum BattlerId b = HuntingStrikeSummaryUser();
+                    if (b < MAX_BATTLERS_COUNT)
+                        category = HuntingStrikeCategory(b);
+                }
+                ShowCategoryIcon(category);
+            }
             PrintMovePowerAndAccuracy(move);
         if (BXPY_ShouldHideEnemyMoves(sMonSummaryScreen->mode))
             PrintTextOnWindow(windowId, COMPOUND_STRING("???"), 6, 1, 0, 0);
@@ -4510,6 +4534,15 @@ static enum BattlerId GetCurrentBattlerFromSumIndex(u32 sumIndex)
 
 static enum Type SummaryScreen_GetDynamicMoveType(struct Pokemon *mon, enum Move move, enum Type type)
 {
+    if (move == MOVE_HUNTING_STRIKE)
+    {
+        if (BXPY_ShouldHideEnemyMoves(sMonSummaryScreen->mode))
+            return type;
+        enum BattlerId b = HuntingStrikeSummaryUser();
+        if (b < MAX_BATTLERS_COUNT)
+            return HuntingStrikeType(b, GetBattlerAbility(b));
+        return GetDynamicMoveType(mon, move, B_BATTLER_0, ABILITY_NONE, HOLD_EFFECT_NONE, MON_OUTSIDE_BATTLE);
+    }
     if (!P_SHOW_DYNAMIC_TYPES)
         return type;
 

@@ -141,6 +141,11 @@ bool32 CanUseZMove(enum BattlerId battler)
     return TRUE;
 }
 
+static enum Type ZBaseType(enum BattlerId battler, enum Move move)
+{
+    return move == MOVE_HUNTING_STRIKE ? HuntingStrikeType(battler, GetBattlerAbility(battler)) : GetMoveType(move);
+}
+
 enum Move GetUsableZMove(enum BattlerId battler, enum Move move)
 {
     enum Item item = gBattleMons[battler].item;
@@ -152,8 +157,12 @@ enum Move GetUsableZMove(enum BattlerId battler, enum Move move)
         if (zMove != MOVE_NONE)
             return zMove;  // Signature z move exists
 
-        if (move != MOVE_NONE && zMove != MOVE_Z_STATUS && GetMoveType(move) == GetItemSecondaryId(item))
-            return GetTypeBasedZMove(move);
+        if (move != MOVE_NONE && zMove != MOVE_Z_STATUS)
+        {
+            enum Type type = ZBaseType(battler, move);
+            if (type == GetItemSecondaryId(item))
+                return move == MOVE_HUNTING_STRIKE ? gTypesInfo[type].zMove : GetTypeBasedZMove(move);
+        }
     }
 
     return MOVE_NONE;
@@ -196,7 +205,7 @@ bool32 IsViableZMove(enum BattlerId battler, enum Move move)
         if (zMove != MOVE_NONE)
             return TRUE;
 
-        if (move != MOVE_NONE && GetMoveType(move) == GetItemSecondaryId(item))
+        if (move != MOVE_NONE && ZBaseType(battler, move) == GetItemSecondaryId(item))
             return TRUE;
     }
 

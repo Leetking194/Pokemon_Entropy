@@ -303,3 +303,262 @@ SINGLE_BATTLE_TEST("Gulp Missile: If Cramorant loses Gulp Missile, it cannot spi
         EXPECT_EQ(opponent->species, SPECIES_PIKACHU);
     }
 }
+
+// Recorded link battles ignore the scene option. Trainer battles exercise both paths.
+AI_SINGLE_BATTLE_TEST("Gulp Missile: Surf loads at impact in either scene, including odd HP boundaries")
+{
+    bool32 off;
+    u32 hp, maximum;
+    enum Species expected;
+    for (u32 i = 0; i < 2; i++)
+    {
+        PARAMETRIZE { off = i; hp = 101; maximum = 200; expected = SPECIES_CRAMORANT_GULPING; }
+        PARAMETRIZE { off = i; hp = 100; maximum = 200; expected = SPECIES_CRAMORANT_GORGING; }
+        PARAMETRIZE { off = i; hp = 100; maximum = 201; expected = SPECIES_CRAMORANT_GORGING; }
+        PARAMETRIZE { off = i; hp = 101; maximum = 201; expected = SPECIES_CRAMORANT_GULPING; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(hp); MaxHP(maximum); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Moves(MOVE_CELEBRATE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SURF); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_LT(opponent->hp, 800);
+        EXPECT_EQ(player->species, expected);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: failed Surf cannot load through Protect or incidental waits in either scene")
+{
+    bool32 off, miss;
+    enum Species foe;
+    enum Ability ability;
+    enum Move action;
+    for (u32 i = 0; i < 2; i++)
+    {
+        PARAMETRIZE { off = i; miss = FALSE; foe = SPECIES_WOBBUFFET; ability = ABILITY_SHADOW_TAG; action = MOVE_PROTECT; }
+        PARAMETRIZE { off = i; miss = TRUE; foe = SPECIES_WOBBUFFET; ability = ABILITY_SHADOW_TAG; action = MOVE_CELEBRATE; }
+        PARAMETRIZE { off = i; miss = FALSE; foe = SPECIES_VAPOREON; ability = ABILITY_WATER_ABSORB; action = MOVE_CELEBRATE; }
+        PARAMETRIZE { off = i; miss = FALSE; foe = SPECIES_GASTRODON; ability = ABILITY_STORM_DRAIN; action = MOVE_CELEBRATE; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT);
+        OPPONENT(foe) { Ability(ability); Moves(action); HP(800); MaxHP(800); if (miss) Item(ITEM_BRIGHT_POWDER); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SURF, hit: !miss); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_EQ(opponent->hp, 800);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: Surf hitting Substitute loads without damaging the holder in either scene")
+{
+    bool32 off;
+    PARAMETRIZE { off = FALSE; }
+    PARAMETRIZE { off = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(101); MaxHP(200); Speed(250); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Speed(100); Moves(MOVE_SUBSTITUTE); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_CELEBRATE); }
+        TURN { MOVE(player, MOVE_SURF); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_EQ(opponent->hp, 600);
+        EXPECT_EQ((u32)opponent->volatiles.substituteHP, 59);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT_GULPING);
+    }
+}
+
+AI_DOUBLE_BATTLE_TEST("Gulp Missile: spread Surf loads once even if the only successful impact is allied")
+{
+    bool32 off, absorb;
+    for (u32 i = 0; i < 2; i++)
+    {
+        PARAMETRIZE { off = i; absorb = TRUE; }
+        PARAMETRIZE { off = i; absorb = FALSE; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(100); MaxHP(200); Speed(250); }
+        PLAYER(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Speed(200); }
+        OPPONENT(SPECIES_VAPOREON) { HP(800); MaxHP(800); Speed(100); Ability(ABILITY_WATER_ABSORB); Moves(MOVE_CELEBRATE); }
+        OPPONENT(absorb ? SPECIES_VAPOREON : SPECIES_WOBBUFFET) {
+            HP(800); MaxHP(800); Speed(80); Ability(absorb ? ABILITY_WATER_ABSORB : ABILITY_SHADOW_TAG); Moves(MOVE_CELEBRATE);
+        }
+    } WHEN {
+        TURN { MOVE(playerLeft, MOVE_SURF); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE_INSTANT, playerLeft);
+        NOT ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE_INSTANT, playerLeft);
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_EQ(opponentLeft->hp, 800);
+        EXPECT_EQ(opponentRight->hp, absorb ? 800 : 695);
+        EXPECT_EQ(playerRight->hp, 695);
+        EXPECT_EQ(playerLeft->species, SPECIES_CRAMORANT_GORGING);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: Dive loads on charge even against immunity or protected Power Herb in either scene")
+{
+    bool32 off, herb, immune;
+    for (u32 i = 0; i < 2; i++)
+    {
+        PARAMETRIZE { off = i; herb = FALSE; immune = TRUE; }
+        PARAMETRIZE { off = i; herb = TRUE; immune = FALSE; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(100); MaxHP(200); if (herb) Item(ITEM_POWER_HERB); }
+        OPPONENT(immune ? SPECIES_VAPOREON : SPECIES_WOBBUFFET) {
+            HP(800); MaxHP(800); Ability(immune ? ABILITY_WATER_ABSORB : ABILITY_SHADOW_TAG);
+            Moves(immune ? MOVE_CELEBRATE : MOVE_PROTECT);
+        }
+    } WHEN {
+        TURN { MOVE(player, MOVE_DIVE); }
+        if (!herb) TURN { SKIP_TURN(player); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_EQ(player->item, ITEM_NONE);
+        EXPECT_EQ(opponent->hp, 800);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT_GORGING);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: Surf discharges a diving Cramorant before its strike and Dive cannot reload")
+{
+    bool32 off;
+    PARAMETRIZE { off = FALSE; }
+    PARAMETRIZE { off = TRUE; }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(800); MaxHP(800); Speed(250); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Speed(100); Moves(MOVE_SURF); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_DIVE); }
+        TURN { SKIP_TURN(player); }
+    } SCENE {
+        ABILITY_POPUP(player, ABILITY_GULP_MISSILE);
+        NOT ABILITY_POPUP(player, ABILITY_GULP_MISSILE);
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_LT(player->hp, 800);
+        EXPECT_LT(opponent->hp, 600);
+        EXPECT_EQ(opponent->statStages[STAT_DEF], DEFAULT_STAT_STAGE - 1);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+    }
+}
+
+SINGLE_BATTLE_TEST("Gulp Missile: converted Surf and Dive never load a payload")
+{
+    enum Move move;
+    bool32 max;
+    PARAMETRIZE { move = MOVE_SURF; max = TRUE; }
+    PARAMETRIZE { move = MOVE_DIVE; max = TRUE; }
+    PARAMETRIZE { move = MOVE_SURF; max = FALSE; }
+    PARAMETRIZE { move = MOVE_DIVE; max = FALSE; }
+    GIVEN {
+        PLAYER(SPECIES_CRAMORANT) { Item(max ? ITEM_NONE : ITEM_WATERIUM_Z); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); }
+    } WHEN {
+        TURN { MOVE(player, move, gimmick: max ? GIMMICK_DYNAMAX : GIMMICK_Z_MOVE); }
+    } SCENE {
+        ANIMATION(ANIM_TYPE_MOVE, max ? MOVE_MAX_GEYSER : MOVE_HYDRO_VORTEX, player);
+    } THEN {
+        EXPECT_LT(opponent->hp, 800);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: lethal Scratch fires Pikachu and Explosion safely clears both battlers")
+{
+    bool32 off, explode;
+    for (u32 i = 0; i < 2; i++)
+    {
+        PARAMETRIZE { off = i; explode = FALSE; }
+        PARAMETRIZE { off = i; explode = TRUE; }
+    }
+    FORCE_MOVE_ANIM(TRUE);
+    GIVEN {
+        gBattleTestRunnerState->data.recordedBattle.battleScene = off;
+        PLAYER(SPECIES_CRAMORANT) { HP(1); MaxHP(200); Speed(250); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Speed(100); Moves(explode ? MOVE_EXPLOSION : MOVE_SCRATCH); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SURF); }
+    } THEN {
+        EXPECT_EQ(!!(gHitMarker & HITMARKER_NO_ANIMATIONS), off);
+        EXPECT_EQ(player->hp, 0);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+        EXPECT_EQ(opponent->hp, explode ? 0 : 459);
+        EXPECT_EQ(opponent->status1, explode ? 0 : STATUS1_PARALYSIS);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: ability loss keeps prey dormant and regain enables discharge")
+{
+    bool32 regain;
+    PARAMETRIZE { regain = FALSE; }
+    PARAMETRIZE { regain = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_CRAMORANT_GULPING) { HP(101); MaxHP(200); Speed(250); }
+        OPPONENT(SPECIES_WOBBUFFET) { HP(800); MaxHP(800); Speed(100); Moves(MOVE_SCRATCH); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SKILL_SWAP); }
+        if (regain) TURN { MOVE(player, MOVE_SKILL_SWAP); }
+    } THEN {
+        EXPECT_EQ(player->ability, regain ? ABILITY_GULP_MISSILE : ABILITY_SHADOW_TAG);
+        EXPECT_EQ(player->species, regain ? SPECIES_CRAMORANT : SPECIES_CRAMORANT_GULPING);
+        EXPECT_EQ(opponent->hp, regain ? 600 : 800);
+        EXPECT_EQ(opponent->statStages[STAT_DEF], DEFAULT_STAT_STAGE - regain);
+    }
+}
+
+SINGLE_BATTLE_TEST("Gulp Missile: loaded Cramorant retains prey through Surf but returns empty after withdrawal")
+{
+    GIVEN {
+        PLAYER(SPECIES_CRAMORANT_GULPING) { HP(50); MaxHP(200); }
+        PLAYER(SPECIES_MEW);
+        OPPONENT(SPECIES_WOBBUFFET) { Ability(ABILITY_TELEPATHY); HP(800); MaxHP(800); }
+    } WHEN {
+        TURN { MOVE(player, MOVE_SURF); }
+        TURN { SWITCH(player, 1); }
+        TURN { SWITCH(player, 0); }
+    } SCENE {
+        NOT ANIMATION(ANIM_TYPE_GENERAL, B_ANIM_FORM_CHANGE_INSTANT, player);
+    } THEN {
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+        EXPECT_EQ(GetMonData(&gParties[B_TRAINER_PLAYER][0], MON_DATA_SPECIES), SPECIES_CRAMORANT);
+    }
+}
+
+AI_SINGLE_BATTLE_TEST("Gulp Missile: Transform and Imposter cannot load through copied Surf")
+{
+    bool32 imposter;
+    PARAMETRIZE { imposter = FALSE; }
+    PARAMETRIZE { imposter = TRUE; }
+    GIVEN {
+        PLAYER(SPECIES_DITTO) { HP(200); MaxHP(200); Moves(MOVE_SURF, MOVE_TRANSFORM); Ability(imposter ? ABILITY_IMPOSTER : ABILITY_LIMBER); }
+        OPPONENT(SPECIES_CRAMORANT) { Level(5); HP(800); MaxHP(800); Moves(MOVE_SURF); }
+    } WHEN {
+        if (!imposter) TURN { MOVE(player, MOVE_TRANSFORM); }
+        TURN { MOVE(player, MOVE_SURF); }
+    } THEN {
+        EXPECT(player->volatiles.transformed);
+        EXPECT_EQ(player->ability, ABILITY_GULP_MISSILE);
+        EXPECT_EQ(player->species, SPECIES_CRAMORANT);
+        EXPECT_LT(opponent->hp, 800);
+    }
+}

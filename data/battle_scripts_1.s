@@ -2226,11 +2226,36 @@ BattleScript_PerishBodyActivates::
 	waitmessage B_WAIT_TIME_LONG
 	return
 
+BattleScript_CaughtArrokuda::
+	printstring STRINGID_CAUGHTARROKUDA
+	waitmessage B_WAIT_TIME_LONG
+	return
+
+BattleScript_CaughtPikachu::
+	printstring STRINGID_CAUGHTPIKACHU
+	waitmessage B_WAIT_TIME_LONG
+	return
+
+BattleScript_MissileCleanup::
+	handleformchange BS_TARGET, 0
+	playanimation BS_TARGET, B_ANIM_FORM_CHANGE_INSTANT
+	waitanimation
+	return
+
+BattleScript_GulpMissileLoad::
+	playanimation BS_ATTACKER, B_ANIM_FORM_CHANGE_INSTANT
+	waitanimation
+	return
+
 BattleScript_GulpMissileGorging::
 	call BattleScript_AbilityPopUp
 	handleformchange BS_TARGET, 0
 	playanimation BS_TARGET, B_ANIM_FORM_CHANGE_INSTANT
 	waitanimation
+	goto MissileHitMouse
+BattleScript_MissileMouse::
+	call BattleScript_AbilityPopUp
+MissileHitMouse:
 	playanimation BS_ATTACKER, B_ANIM_GULP_MISSILE
 	waitanimation
 	effectivenesssound
@@ -2250,6 +2275,10 @@ BattleScript_GulpMissileGulping::
 	handleformchange BS_TARGET, 0
 	playanimation BS_TARGET, B_ANIM_FORM_CHANGE_INSTANT
 	waitanimation
+	goto MissileHitFish
+BattleScript_MissileFish::
+	call BattleScript_AbilityPopUp
+MissileHitFish:
 	playanimation BS_ATTACKER, B_ANIM_GULP_MISSILE
 	waitanimation
 	effectivenesssound

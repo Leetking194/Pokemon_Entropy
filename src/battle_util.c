@@ -549,6 +549,14 @@ void HandleAction_UseMove(void)
             gBattleResults.lastUsedMoveOpponent = gCurrentMove;
     }
 
+    // Activation is provisional until CancelerZMoves spends the trainer's use.
+    if (gimmick == GIMMICK_Z_MOVE && gCurrentMove == MOVE_HUNTING_STRIKE
+     && GetUsableZMove(gBattlerAttacker, gCurrentMove) == MOVE_NONE)
+    {
+        gimmick = GIMMICK_NONE;
+        SetActiveGimmick(gBattlerAttacker, gimmick);
+    }
+
     SetTypeBeforeUsingMove(gChosenMove, gBattlerAttacker, GetBattlerAbility(gBattlerAttacker), GetBattlerHoldEffect(gBattlerAttacker));
     gBattleStruct->baseMove = gCurrentMove;
 
@@ -563,6 +571,8 @@ void HandleAction_UseMove(void)
     else if (gimmick == GIMMICK_DYNAMAX)
     {
         gCurrentMove = gChosenMove = GetMaxMove(gBattlerAttacker, gCurrentMove);
+        if (gBattleStruct->baseMove == MOVE_HUNTING_STRIKE)
+            gBattleStruct->dynamicMoveType = GetMoveType(gCurrentMove);
     }
 
     gBattleStruct->eventState.atkCanceler = 0;
@@ -4521,7 +4531,9 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
 
         if (gBattleStruct->unableToUseMove
          || !IsBattlerTurnDamaged(battler, EXCLUDING_SUBSTITUTES)
-         || !TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HIT_BY_MOVE_CATEGORY, ability))
+         || (ability == ABILITY_GULP_MISSILE
+             ? !MissileFor(battler, TRUE) || battler == gBattlerAttacker || IsBattleMoveStatus(gCurrentMove)
+             : !TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HIT_BY_MOVE_CATEGORY, ability)))
             break;
 
         gBattleScripting.abilityPopupOverwrite = ability;
@@ -4531,26 +4543,35 @@ u32 AbilityBattleEffects(enum AbilityEffect caseID, enum BattlerId battler, enum
         switch (ability)
         {
         case ABILITY_GULP_MISSILE:
+        {
+            u32 prey = MissileFor(battler, TRUE);
+            bool32 native = !gBattleMons[battler].volatiles.transformed
+                         && (speciesForm == SPECIES_CRAMORANT_GORGING || speciesForm == SPECIES_CRAMORANT_GULPING)
+                         && TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HIT_BY_MOVE_CATEGORY, ability);
+            gBattleStruct->missile[battler] = MISSILE_EMPTY;
             if (!IsBattlerAlive(gBattlerAttacker))
-                break;
-
-            if (!IsAbilityAndRecord(gBattlerAttacker, GetBattlerAbility(gBattlerAttacker), ABILITY_MAGIC_GUARD))
-                SetPassiveDamageAmount(gBattlerAttacker, GetNonDynamaxMaxHP(gBattlerAttacker) / 4);
-
-            switch (speciesForm)
             {
-            case SPECIES_CRAMORANT_GORGING:
-                BattleScriptCall(BattleScript_GulpMissileGorging);
-                break;
-            case SPECIES_CRAMORANT_GULPING:
-                SetStatChange(gBattlerAttacker, STAT_DEF, -1);
-                BattleScriptCall(BattleScript_GulpMissileGulping);
-                break;
-            default:
-                BattleScriptCall(BattleScript_BattlerFormChange); // Fallback
+                if (native)
+                    BattleScriptCall(BattleScript_MissileCleanup);
+                else
+                    effect--;
                 break;
             }
+
+            if (!IsAbilityAndRecord(gBattlerAttacker, GetBattlerAbility(gBattlerAttacker), ABILITY_MAGIC_GUARD))
+            {
+                u32 damage = GetNonDynamaxMaxHP(gBattlerAttacker) / 4;
+                SetPassiveDamageAmount(gBattlerAttacker, min(damage, gBattleMons[gBattlerAttacker].hp));
+            }
+            if (prey == MISSILE_PIKACHU)
+                BattleScriptCall(native ? BattleScript_GulpMissileGorging : BattleScript_MissileMouse);
+            else
+            {
+                SetStatChange(gBattlerAttacker, STAT_DEF, -1);
+                BattleScriptCall(native ? BattleScript_GulpMissileGulping : BattleScript_MissileFish);
+            }
             break;
+        }
         case ABILITY_ICE_FACE:
             BattleScriptCall(BattleScript_IceFaceNullsDamage);
             break;
@@ -6572,6 +6593,8 @@ static inline u32 CalcMoveBasePower(struct DamageContext *ctx)
     case GIMMICK_Z_MOVE:
         return GetZMovePower(ctx->baseMove);
     case GIMMICK_DYNAMAX:
+        if (ctx->baseMove == MOVE_HUNTING_STRIKE && ctx->move == MOVE_HUNTING_STRIKE)
+            return GetMaxMovePower(ctx->baseMove, gTypesInfo[ctx->moveType].maxMove);
         return GetMaxMovePower(ctx->baseMove, ctx->move);
     default:
         break;
@@ -9735,7 +9758,8 @@ enum DamageCategory GetBattleMoveCategory(enum Move move)
 {
     bool32 inBattle = gBattleStruct != NULL;
 
-    if (inBattle && gBattleStruct->dynamicMoveCategory != DAMAGE_CATEGORY_NONE)
+    if (inBattle && gBattleStruct->dynamicMoveCategory != DAMAGE_CATEGORY_NONE
+     && (gBattleStruct->huntingStrikeSnapshot == MOVE_NONE || gBattleStruct->huntingStrikeSnapshot == move))
         return gBattleStruct->dynamicMoveCategory;
 
     if (GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS)
@@ -9752,9 +9776,28 @@ enum DamageCategory GetBattleMoveCategory(enum Move move)
     return GetMoveCategory(move);
 }
 
+enum DamageCategory HuntingStrikeCategory(enum BattlerId battler)
+{
+    return gBattleMons[battler].attack >= gBattleMons[battler].spAttack
+         ? DAMAGE_CATEGORY_PHYSICAL : DAMAGE_CATEGORY_SPECIAL;
+}
+
+void SetHuntingStrikeCategory(enum BattlerId battler, enum Move move)
+{
+    gBattleStruct->huntingStrikeSnapshot = move;
+    gBattleStruct->dynamicMoveCategory = HuntingStrikeCategory(battler);
+}
+
 void SetDynamicMoveCategory(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move)
 {
     gBattleStruct->dynamicMoveCategory = DAMAGE_CATEGORY_NONE;
+    gBattleStruct->huntingStrikeSnapshot = MOVE_NONE;
+    if (move == MOVE_HUNTING_STRIKE
+     || (gBattleStruct->baseMove == MOVE_HUNTING_STRIKE && (IsMaxMove(move) || IsZMove(move))))
+    {
+        SetHuntingStrikeCategory(battlerAtk, move);
+        return;
+    }
 
     switch (GetMoveEffect(move))
     {
@@ -10225,6 +10268,9 @@ enum MoveTarget GetBattlerMoveTargetType(enum BattlerId battler, enum Move move)
 
 bool32 CanTargetBattler(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move)
 {
+    // AI and wild doubles also query legality without the player cursor.
+    if (move == MOVE_HUNTING_STRIKE && IsBattlerAlly(battlerAtk, battlerDef))
+        return FALSE;
     if (GetMoveEffect(move) == EFFECT_HIT_ENEMY_HEAL_ALLY
     &&  IsBattlerAlly(battlerAtk, battlerDef)
     &&  gBattleMons[battlerAtk].volatiles.healBlockTimer)

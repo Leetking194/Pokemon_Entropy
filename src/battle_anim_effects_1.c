@@ -6728,6 +6728,7 @@ static void AnimTask_AllySwitchDataSwap(u8 taskId)
     SWAP(gBattleStruct->stance[battlerAtk], gBattleStruct->stance[battlerPartner], temp);
     SwapStructData(&gBattleStruct->constructDonor[battlerAtk], &gBattleStruct->constructDonor[battlerPartner], data, sizeof(struct ConstructValues));
     SwapStructData(&gBattleStruct->battleBond[battlerAtk], &gBattleStruct->battleBond[battlerPartner], data, sizeof(u8));
+    SwapStructData(&gBattleStruct->missile[battlerAtk], &gBattleStruct->missile[battlerPartner], data, sizeof(u8));
     SwapStructData(&gBattleStruct->school[battlerAtk], &gBattleStruct->school[battlerPartner], data, sizeof(struct SchoolState));
     SwapStructData(&gBattleStruct->shieldsDonor[battlerAtk], &gBattleStruct->shieldsDonor[battlerPartner], data, sizeof(struct ShieldsDonor));
     SWAP(gBattleStruct->shieldsFlags[battlerAtk], gBattleStruct->shieldsFlags[battlerPartner], temp);

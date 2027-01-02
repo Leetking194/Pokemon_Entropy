@@ -1055,18 +1055,10 @@ static void Cmd_waitanimation(void)
     if (gBattleControllerExecFlags != 0 || gBattleStruct->battlerKOAnimsRunning != 0)
         return;
 
-    if (TryBattleFormChange(gBattlerAttacker, FORM_CHANGE_BATTLE_HP_PERCENT_DURING_MOVE, GetBattlerAbility(gBattlerAttacker)))
-    {
-        // Only execute B_ANIM_FORM_CHANGE_INSTANT for those who have changed forms
-        PlayAnimation(gBattlerAttacker, B_ANIM_FORM_CHANGE_INSTANT, NULL, cmd->nextInstr);
-    }
-    else
-    {
 #if TESTING
-        gCountAllocs = FALSE;
+    gCountAllocs = FALSE;
 #endif
-        gBattlescriptCurrInstr = cmd->nextInstr;
-    }
+    gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
 static void Cmd_healthbarupdate(void)
@@ -5037,6 +5029,14 @@ static void Cmd_setcalledmove(void)
 {
     CMD_ARGS();
     gCurrentMove = gBattleStruct->baseMove = gCalledMove;
+    // A Z caller has already paid for its own crystal. Retain the called base
+    // for damage and category, and select its Z attack from the actual user.
+    if (gCalledMove == MOVE_HUNTING_STRIKE && GetActiveGimmick(gBattlerAttacker) == GIMMICK_Z_MOVE)
+    {
+        enum Type type = HuntingStrikeType(gBattlerAttacker, GetBattlerAbility(gBattlerAttacker));
+        if (gTypesInfo[type].zMove != MOVE_NONE)
+            gCurrentMove = gTypesInfo[type].zMove;
+    }
     ClearDamageCalcResults();
     gBattlescriptCurrInstr = cmd->nextInstr;
 }

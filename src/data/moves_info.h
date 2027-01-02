@@ -22699,6 +22699,25 @@ const struct MoveInfo gMovesInfo[MOVES_COUNT_ALL] =
         .battleAnimScript = gBattleAnimMove_MalignantChain,
     },
 
+    [MOVE_HUNTING_STRIKE] =
+    {
+        .name = COMPOUND_STRING("Hunting Strike"),
+        .description = COMPOUND_STRING(
+            "Uses the user's main type\n"
+            "and stronger attacking stat."),
+        .effect = EFFECT_HIT,
+        .power = 65,
+        .type = TYPE_NORMAL,
+        .accuracy = 100,
+        .pp = 20,
+        .target = TARGET_OPPONENT,
+        .priority = 0,
+        .category = DAMAGE_CATEGORY_PHYSICAL,
+        .contestEffect = CONTEST_EFFECT_HIGHLY_APPEALING,
+        .contestCategory = CONTEST_CATEGORY_COOL,
+        .battleAnimScript = gBattleAnimMove_SmartStrike,
+    },
+
     // Z-Moves
     [MOVE_BREAKNECK_BLITZ] =
     {

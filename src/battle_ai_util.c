@@ -961,7 +961,9 @@ static struct SimulatedDamage CalcMoveDamageInternal(struct AiCalcValues *aiCalc
     }
 
     // Temporarily enable gimmicks for damage calcs if planned
-    if (aiCalc->gimmickAtk != GIMMICK_NONE && GetActiveGimmick(battlerAtk) == GIMMICK_NONE)
+    if (aiCalc->gimmickAtk != GIMMICK_NONE && GetActiveGimmick(battlerAtk) == GIMMICK_NONE
+     && !(move == MOVE_HUNTING_STRIKE && aiCalc->gimmickAtk == GIMMICK_Z_MOVE
+       && (aiData->holdEffects[battlerAtk] != HOLD_EFFECT_Z_CRYSTAL || GetUsableZMove(battlerAtk, move) == MOVE_NONE)))
     {
         toggledGimmickAtk = TRUE;
         SetActiveGimmick(battlerAtk, aiCalc->gimmickAtk);
@@ -1007,7 +1009,13 @@ static struct SimulatedDamage CalcMoveDamageInternal(struct AiCalcValues *aiCalc
     if (!stanceView || (!preview && moveEffect == EFFECT_PRESENT))
         SetDynamicMoveCategory(battlerAtk, battlerDef, move);
     SetTypeBeforeUsingMove(move, battlerAtk, ctx.abilities[battlerAtk], ctx.holdEffects[battlerAtk]);
-    if (stanceView && (moveEffect == EFFECT_PHOTON_GEYSER || moveEffect == EFFECT_TERA_BLAST
+    if (move == MOVE_HUNTING_STRIKE)
+    {
+        if (GetActiveGimmick(battlerAtk) == GIMMICK_DYNAMAX && GetBattleMoveType(move) == TYPE_MYSTERY)
+            gBattleStruct->dynamicMoveType = TYPE_NORMAL;
+        SetHuntingStrikeCategory(battlerAtk, move);
+    }
+    else if (stanceView && (moveEffect == EFFECT_PHOTON_GEYSER || moveEffect == EFFECT_TERA_BLAST
                     || moveEffect == EFFECT_TERA_STARSTORM || moveEffect == EFFECT_SHELL_SIDE_ARM))
         SetDynamicMoveCategory(battlerAtk, battlerDef, move);
 
@@ -1102,6 +1110,7 @@ static void LoadStanceStats(struct BattlePokemon *bp, struct StanceStats stats)
 static struct SimulatedDamage CalcPreservingDamageState(struct AiCalcValues *calc, enum BattlerId atk, enum BattlerId def, bool32 preview)
 {
     enum Type type = gBattleStruct->dynamicMoveType;
+    enum Move snapshot = gBattleStruct->huntingStrikeSnapshot;
     enum DamageCategory category = gBattleStruct->dynamicMoveCategory;
     u8 magnitude = gBattleStruct->magnitudeBasePower, present = gBattleStruct->presentBasePower;
     bool32 ate = gBattleStruct->battlerState[atk].ateBoost;
@@ -1110,6 +1119,7 @@ static struct SimulatedDamage CalcPreservingDamageState(struct AiCalcValues *cal
     u8 hits = gMultiHitCounter, beatUp = gBattleStruct->beatUpSlot, gemParam = gSpecialStatuses[atk].gemParam;
     struct SimulatedDamage damage = CalcMoveDamageInternal(calc, atk, def, preview);
     gBattleStruct->dynamicMoveType = type;
+    gBattleStruct->huntingStrikeSnapshot = snapshot;
     gBattleStruct->dynamicMoveCategory = category;
     gBattleStruct->magnitudeBasePower = magnitude;
     gBattleStruct->presentBasePower = present;
@@ -1146,16 +1156,41 @@ static struct SimulatedDamage CalcStanceDamage(struct AiCalcValues *calc, enum B
     return CalcPreservingDamageState(calc, atk, def, preview);
 }
 
-struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef)
-{
-    return CalcStanceDamage(aiCalc, battlerAtk, battlerDef, FALSE);
-}
-
 // For a restricted foe use a neutral, uninvested public-species estimate.
 // Never read the other side's stance vectors, IVs, EVs, nature or party slot.
 static u32 PublicStat(enum Species species, enum Stat stat, u32 level)
 {
     return (2 * GetSpeciesBaseStat(species, stat) + 31) * level / 100 + 5;
+}
+
+// Do not select the opposing attack class from private investment or a
+// concealed species. The AI's own switch candidate already has projected stats.
+static __attribute__((noinline)) struct SimulatedDamage EstimateHuntingStrike(struct AiCalcValues *calc, enum BattlerId atk, enum BattlerId def)
+{
+    enum Species face = gBattleStruct->publicSpecies[atk];
+    if (face == SPECIES_NONE || face >= NUM_SPECIES || face == SPECIES_EGG)
+        return (struct SimulatedDamage){0};
+
+    struct BattlePokemon *bp = &gBattleMons[atk];
+    u16 attack = bp->attack, spAttack = bp->spAttack;
+    enum Type types[3];
+    AI_StoreBattlerTypes(atk, types);
+    enum Type primary = GetPublicPrimaryType(atk);
+    bp->types[0] = primary != TYPE_NONE ? primary : GetSpeciesType(face, 0);
+    bp->attack = PublicStat(face, STAT_ATK, bp->level);
+    bp->spAttack = PublicStat(face, STAT_SPATK, bp->level);
+    struct SimulatedDamage result = CalcStanceDamage(calc, atk, def, FALSE);
+    bp->attack = attack;
+    bp->spAttack = spAttack;
+    AI_RestoreBattlerTypes(atk, types);
+    return result;
+}
+
+struct SimulatedDamage AI_CalcDamage(struct AiCalcValues *aiCalc, enum BattlerId battlerAtk, enum BattlerId battlerDef)
+{
+    if (aiCalc->move == MOVE_HUNTING_STRIKE && !BattlerHasAi(battlerAtk))
+        return EstimateHuntingStrike(aiCalc, battlerAtk, battlerDef);
+    return CalcStanceDamage(aiCalc, battlerAtk, battlerDef, FALSE);
 }
 
 static u32 StanceHit(enum BattlerId holder, enum BattlerId foe, enum Move incoming)
@@ -1195,6 +1230,8 @@ static u32 StanceHit(enum BattlerId holder, enum BattlerId foe, enum Move incomi
         if (!view.available || !view.certain)
             return 0;
         attacker->types[0] = view.core[0] < NUMBER_OF_MON_TYPES ? view.core[0] : TYPE_NONE;
+        if (incoming == MOVE_HUNTING_STRIKE)
+            attacker->types[0] = GetPublicPrimaryType(foe);
         attacker->types[1] = view.core[1] < NUMBER_OF_MON_TYPES ? view.core[1] : TYPE_NONE;
         attacker->types[2] = view.added < NUMBER_OF_MON_TYPES ? view.added : TYPE_NONE;
         attacker->species = face;
@@ -1666,8 +1703,13 @@ uq4_12_t AI_GetMoveEffectiveness(enum Move move, enum BattlerId battlerAtk, enum
     ctx.holdEffects[ctx.battlerAtk] = gAiLogicData->holdEffects[battlerAtk];
     ctx.holdEffects[ctx.battlerDef] = gAiLogicData->holdEffects[battlerDef];
 
-    SetTypeBeforeUsingMove(move, battlerAtk, ctx.abilities[battlerAtk], ctx.holdEffects[battlerAtk]);
-    ctx.moveType = GetBattleMoveType(move);
+    if (move == MOVE_HUNTING_STRIKE)
+        ctx.moveType = HuntingStrikeType(battlerAtk, ctx.abilities[battlerAtk]);
+    else
+    {
+        SetTypeBeforeUsingMove(move, battlerAtk, ctx.abilities[battlerAtk], ctx.holdEffects[battlerAtk]);
+        ctx.moveType = GetBattleMoveType(move);
+    }
     typeEffectiveness = CalcTypeEffectivenessMultiplier(&ctx);
 
 
@@ -1787,6 +1829,16 @@ static bool32 IsPhysicalIceFaceThreat(enum BattlerId attacker, enum BattlerId ta
 {
     if (move == MOVE_NONE || GetMoveCategory(move) == DAMAGE_CATEGORY_STATUS)
         return FALSE;
+
+    if (move == MOVE_HUNTING_STRIKE)
+    {
+        if (BattlerHasAi(attacker))
+            return HuntingStrikeCategory(attacker) == DAMAGE_CATEGORY_PHYSICAL;
+        enum Species face = gBattleStruct->publicSpecies[attacker];
+        if (face == SPECIES_NONE || face >= NUM_SPECIES || face == SPECIES_EGG)
+            return FALSE;
+        return PublicStat(face, STAT_ATK, gBattleMons[attacker].level) >= PublicStat(face, STAT_SPATK, gBattleMons[attacker].level);
+    }
 
     switch (GetMoveEffect(move))
     {

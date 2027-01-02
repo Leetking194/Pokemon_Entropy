@@ -6520,13 +6520,88 @@ s32 AI_StanceExposureScore(enum BattlerId holder, enum BattlerId target, enum Mo
     return 0;
 }
 
+// Read the existing damage projection once per recipient. A multi-hit
+// attack costs at most one payload per occupant, even on a lethal hit.
+s32 AI_MissileScore(enum BattlerId user, enum BattlerId target, enum Move move)
+{
+    struct AiLogicData *ai = gAiLogicData;
+    u32 slot = gAiThinkingStruct->movesetIndex;
+    if (user >= gBattlersCount || target >= gBattlersCount || !BattlerHasAi(user)
+     || slot >= MAX_MON_MOVES || !IsMoveValid(move) || IsBattleMoveStatus(move))
+        return 0;
+    enum Ability ability = ai->abilities[user];
+    bool32 spread = GetMoveTarget(move) == TARGET_BOTH || GetMoveTarget(move) == TARGET_FOES_AND_ALLY;
+    bool32 load = ability == ABILITY_GULP_MISSILE && !MissileFor(user, TRUE)
+               && (move == MOVE_HUNTING_STRIKE
+                || ((move == MOVE_SURF || move == MOVE_DIVE) && gBattleMons[user].species == SPECIES_CRAMORANT
+                 && !gBattleMons[user].volatiles.transformed))
+               && GetActiveGimmick(user) != GIMMICK_DYNAMAX
+               && gBattleStruct->gimmick.usableGimmick[user] != GIMMICK_DYNAMAX
+               && !IsConsideringZMove(user, target, move);
+    s32 score = 0;
+    u32 hp = gBattleMons[user].hp;
+    bool32 paralysis = FALSE;
+    for (u32 i = 0; i < (spread ? gBattlersCount : 1); i++)
+    {
+        enum BattlerId victim = spread ? GetTargetBySlot(user, i) : target;
+        if (victim == user || !IsBattlerAlive(victim)
+         || (spread && GetMoveTarget(move) == TARGET_BOTH && IsBattlerAlly(user, victim))
+         || !ai->simulatedDmg[user][victim][slot].minimum
+         || (gProtectStructs[victim].protected != PROTECT_NONE && !MoveIgnoresProtect(move)))
+            continue;
+        if (load)
+        {
+            score++;
+            load = FALSE;
+        }
+        bool32 local = IsBattlerAlly(user, victim) && BattlerHasAi(victim);
+        u32 prey = MissileFor(victim, local);
+        if (!prey || (local ? ai->abilities[victim] != ABILITY_GULP_MISSILE
+                            : (gBattleStruct->missile[victim] & MISSILE_DORMANT) != 0)
+         || (IsSubstituteProtected(user, victim, ability, move)
+          && (!IsMultiHitMove(move) || ai->simulatedDmg[user][victim][slot].minimum <= gBattleMons[victim].volatiles.substituteHP)))
+            continue;
+        if (ability != ABILITY_MAGIC_GUARD)
+        {
+            u32 cost = max(1u, GetNonDynamaxMaxHP(user) / 4u);
+            if (hp <= cost)
+                return score - 6;
+            hp -= cost;
+            score -= 2;
+        }
+        if (prey == MISSILE_ARROKUDA && gBattleMons[user].statStages[STAT_DEF] > MIN_STAT_STAGE
+         && ability != ABILITY_CLEAR_BODY && ability != ABILITY_WHITE_SMOKE && ability != ABILITY_FULL_METAL_BODY
+         && ability != ABILITY_BIG_PECKS && ability != ABILITY_MIRROR_ARMOR && ability != ABILITY_CONTRARY
+         && ai->holdEffects[user] != HOLD_EFFECT_CLEAR_AMULET && !(gSideStatuses[GetBattlerSide(user)] & SIDE_STATUS_MIST))
+            score--;
+        if (prey == MISSILE_PIKACHU && !paralysis)
+        {
+            // Even the check-only status path writes the ability owner.
+            enum BattlerId saved = gBattlerAbility;
+            paralysis = CanBeParalyzed(victim, user, ability);
+            gBattlerAbility = saved;
+            if (paralysis)
+                score -= 2;
+        }
+    }
+    return score;
+}
+
 static s32 AI_CheckViability(enum BattlerId battlerAtk, enum BattlerId battlerDef, enum Move move, s32 score)
 {
     struct AiLogicData *aiData = gAiLogicData;
 
-    // Targeting partner, check benefits of doing that instead
+    // An intentional ally hit can still discharge a known payload.
     if (IsTargetingPartner(battlerAtk, battlerDef))
+    {
+        if (gBattleStruct->missile[battlerDef])
+        {
+            s32 cost = AI_MissileScore(battlerAtk, battlerDef, move);
+            if (cost < 0)
+                ADJUST_SCORE(cost);
+        }
         return score;
+    }
 
     if (GetMovePower(move) != 0)
     {
@@ -6550,6 +6625,14 @@ static s32 AI_CheckViability(enum BattlerId battlerAtk, enum BattlerId battlerDe
     ADJUST_SCORE(AI_CalcAdditionalEffectScore(battlerAtk, battlerDef, move, aiData));
     ADJUST_SCORE(AI_CalcHoldEffectMoveScore(battlerAtk, battlerDef, move, aiData));
     ADJUST_SCORE(AI_StanceExposureScore(battlerAtk, battlerDef, move));
+    if (aiData->abilities[battlerAtk] == ABILITY_GULP_MISSILE
+     || gBattleStruct->missile[battlerDef] || (IsDoubleBattle()
+      && (gBattleStruct->missile[GetPartnerBattler(battlerDef)] || gBattleStruct->missile[GetPartnerBattler(battlerAtk)])))
+    {
+        s32 missile = AI_MissileScore(battlerAtk, battlerDef, move);
+        if (missile)
+            ADJUST_SCORE(missile);
+    }
 
     return score;
 }

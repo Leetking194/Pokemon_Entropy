@@ -635,7 +635,7 @@ static enum CancelerResult CancelerCallSubmove(struct BattleCalcValues *cv)
 
     if (calledMove != MOVE_NONE)
     {
-        if (GetActiveGimmick(cv->battlerAtk) == GIMMICK_Z_MOVE && !IsBattleMoveStatus(calledMove))
+        if (calledMove != MOVE_HUNTING_STRIKE && GetActiveGimmick(cv->battlerAtk) == GIMMICK_Z_MOVE && !IsBattleMoveStatus(calledMove))
             calledMove = GetTypeBasedZMove(calledMove);
         if (cv->moveEffect == EFFECT_COPYCAT && IsMaxMove(calledMove))
             calledMove = gBattleStruct->dynamax.lastUsedBaseMove;
@@ -937,7 +937,7 @@ static bool32 HandleMoveTargetRedirection(struct BattleCalcValues *cv, enum Move
     }
 
     if (IsAffectedByFollowMe(cv->battlerAtk, side, cv->move)
-     && (moveTarget == TARGET_SELECTED || moveTarget == TARGET_SMART || cv->moveEffect == EFFECT_REFLECT_DAMAGE)
+     && (moveTarget == TARGET_SELECTED || moveTarget == TARGET_SMART || cv->move == MOVE_HUNTING_STRIKE || cv->moveEffect == EFFECT_REFLECT_DAMAGE)
      && !IsBattlerAlly(cv->battlerAtk, gSideTimers[side].followmeTarget))
     {
         gBattleStruct->moveTarget[cv->battlerAtk] = cv->battlerDef = gSideTimers[side].followmeTarget; // follow me moxie fix
@@ -1004,6 +1004,10 @@ static enum CancelerResult CancelerSetTargets(struct BattleCalcValues *cv)
 {
     enum MoveTarget moveTarget = GetBattlerMoveTargetType(cv->battlerAtk, cv->move);
     bool32 isDoubleBattle = IsDoubleBattle();
+
+    // Called moves and pre-action transformations can replace the original pair.
+    if (cv->move == MOVE_HUNTING_STRIKE)
+        gBattleStruct->dynamicMoveType = HuntingStrikeType(cv->battlerAtk, cv->abilities[cv->battlerAtk]);
 
     if (!HandleMoveTargetRedirection(cv, moveTarget))
     {
@@ -1154,6 +1158,8 @@ static enum CancelerResult CancelerPPDeduction(struct BattleCalcValues *cv)
 
             // Possibly better to just move type setting and redirection to attackcanceler as a new case at this point
             SetTypeBeforeUsingMove(cv->move, cv->battlerAtk, cv->abilities[cv->battlerAtk], cv->holdEffects[cv->battlerAtk]);
+            if (gBattleStruct->baseMove == MOVE_HUNTING_STRIKE)
+                SetHuntingStrikeCategory(cv->battlerAtk, cv->move);
             gBattlescriptCurrInstr = BattleScript_MoveResolution;
             return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT;
         }
@@ -1850,6 +1856,24 @@ static void SetValuesForTwoTurnMoveFire(struct BattleCalcValues *cv)
         gBattleMons[cv->battlerAtk].volatiles.semiInvulnerable = STATE_NONE;
 }
 
+static void TryLoadGulpMissile(enum BattlerId battler)
+{
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    bool32 native = !mon->volatiles.transformed && mon->species == SPECIES_CRAMORANT;
+    if ((!native && gCurrentMove != MOVE_HUNTING_STRIKE)
+     || !mon->hp || MissileFor(battler, TRUE)
+     || GetBattlerAbility(battler) != ABILITY_GULP_MISSILE)
+        return;
+
+    u32 prey = 2u * mon->hp > mon->maxHP ? MISSILE_ARROKUDA : MISSILE_PIKACHU;
+    if (native && !TryBattleFormChange(battler, FORM_CHANGE_BATTLE_HP_PERCENT_DURING_MOVE, ABILITY_GULP_MISSILE))
+        return;
+    gBattleStruct->missile[battler] = prey | MISSILE_PUBLIC;
+    BattleScriptCall(prey == MISSILE_ARROKUDA ? BattleScript_CaughtArrokuda : BattleScript_CaughtPikachu);
+    if (native)
+        BattleScriptCall(BattleScript_GulpMissileLoad);
+}
+
 static enum CancelerResult CancelerCharging(struct BattleCalcValues *cv)
 {
     bool32 isSkyDrop = cv->moveEffect == EFFECT_SKY_DROP;
@@ -1952,6 +1976,10 @@ static enum CancelerResult CancelerCharging(struct BattleCalcValues *cv)
              && gSideTimers[GetBattlerSide(cv->battlerDef)].followmeTarget == cv->battlerDef)
                 gSideTimers[GetBattlerSide(cv->battlerDef)].followmeTimer = 0;
         }
+        // Dive loads only on charge, including Power Herb. The script stack
+        // presents the charge first, then the instant form change.
+        if (cv->move == MOVE_DIVE)
+            TryLoadGulpMissile(cv->battlerAtk);
         BattleScriptCall(BattleScript_TwoTurnMoveCharging);
         return CANCELER_RESULT_RUN_SCRIPT;
     }
@@ -3155,6 +3183,28 @@ static enum CancelerResult CancelerHitAnimation(struct BattleCalcValues *cv)
 
 static enum CancelerResult CancelerSkipFrame(struct BattleCalcValues *cv)
 {
+    // Damage is resolved before the HP bars and move-end effects. Match
+    // UpdateMoveDamage's Substitute precedence and load once per spread.
+    if (cv->move == MOVE_HUNTING_STRIKE
+     || (cv->move == MOVE_SURF && gBattleMons[cv->battlerAtk].species == SPECIES_CRAMORANT))
+    {
+        for (u32 slot = 0; slot < gBattlersCount; slot++)
+        {
+            enum BattlerId target = GetTargetBySlot(cv->battlerAtk, slot);
+            if (ShouldSkipBattlerForDamage(cv->battlerAtk, target)
+             || gBattleStruct->moveDamage[target] <= 0)
+                continue;
+
+            bool32 hitsSubstitute = DoesSubstituteBlockMove(cv->battlerAtk, target, cv->move)
+                                 && gBattleMons[target].volatiles.substituteHP != 0;
+            if (!hitsSubstitute && (DoesDisguiseBlockMove(target, cv->move) || DoesIceFaceBlockMove(target, cv->move)))
+                continue;
+
+            TryLoadGulpMissile(cv->battlerAtk);
+            break;
+        }
+    }
+
     return CANCELER_RESULT_RUN_SCRIPT_AND_INCREMENT;
 }
 
@@ -6899,7 +6949,7 @@ static enum Move GetMirrorMoveMove(void)
     if ((move == MOVE_NONE || move == MOVE_UNAVAILABLE) && validMovesCount != 0)
         move = validMoves[Random() % validMovesCount];
 
-    if (GetActiveGimmick(gBattlerAttacker) == GIMMICK_Z_MOVE && !IsBattleMoveStatus(move))
+    if (move != MOVE_HUNTING_STRIKE && GetActiveGimmick(gBattlerAttacker) == GIMMICK_Z_MOVE && !IsBattleMoveStatus(move))
         move = GetTypeBasedZMove(move);
 
     return move;
@@ -6916,7 +6966,7 @@ static enum Move GetMetronomeMove(void)
     enum Move move = MOVE_NONE;
 
 #if B_METRONOME_MOVES >= GEN_9
-    u32 moveCount = MOVES_COUNT_GEN9;
+    u32 moveCount = MOVES_COUNT; // Include regular Entropy moves.
 #elif B_METRONOME_MOVES >= GEN_8
     u32 moveCount = MOVES_COUNT_GEN8;
 #elif B_METRONOME_MOVES >= GEN_7
