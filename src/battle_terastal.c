@@ -24,7 +24,8 @@ void ActivateTera(enum BattlerId battler)
         GetBattlerPartyState(battler)->teraForecastType = gBattleMons[battler].types[0];
 
     struct BattlePokemon *mon = &gBattleMons[battler];
-    if (!mon->volatiles.transformed && mon->ability == ABILITY_MULTITYPE && GetBaseSpecies(mon->species) != SPECIES_ARCEUS)
+    if (!mon->volatiles.transformed && IsItemTypeAbility(mon->ability)
+        && GetBaseSpecies(mon->species) != (mon->ability == ABILITY_MULTITYPE ? SPECIES_ARCEUS : SPECIES_SILVALLY))
     {
         struct PartyState *state = GetBattlerPartyState(battler);
         state->teraMultitypePrimary = mon->types[0];

@@ -2722,6 +2722,12 @@ BattleScript_SchoolDispersed::
 	waitmessage B_WAIT_TIME_SHORT
 	return
 
+BattleScript_ItemTypeAnnounced::
+	call BattleScript_AbilityPopUpScripting
+	printstring STRINGID_ITEMTYPEANNOUNCED
+	waitmessage B_WAIT_TIME_SHORT
+	return
+
 BattleScript_EnteredCore::
 	call BattleScript_AbilityPopUpScripting
 	printstring STRINGID_ENTEREDCORE
@@ -4893,6 +4899,7 @@ BattleScript_DynamaxEnds::
 	playanimation BS_SCRIPTING, B_ANIM_FORM_CHANGE
 BattleScript_MaxEndWait::
 	waitanimation
+	callnative BS_FlushItemType
 	return
 
 BattleScript_DynamaxEnds_Ret::

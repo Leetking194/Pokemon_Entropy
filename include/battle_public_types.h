@@ -20,6 +20,10 @@
 #define PUBLIC_TYPE_UNRESOLVED      (3 << 5)
 #define PUBLIC_TYPE_SPECIES_RELATIVE (1 << 7)
 
+// Expenditure history only applies to species-relative cores. An absolute
+// core can reuse that bit to distinguish an announced item from a move.
+#define PUBLIC_TYPE_ITEM_CORE PUBLIC_TYPE_SPENT_FIRE
+
 // Keep duplicate slots until projection. TYPE_NONE disables an entire overlay.
 // Expenditure flags describe history for rebasing, not further removals.
 struct __attribute__((packed)) PublicTypeRecord

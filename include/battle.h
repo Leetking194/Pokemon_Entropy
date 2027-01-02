@@ -816,7 +816,7 @@ struct BattleStruct
     u32 savedMoveResultFlags[MAX_BATTLERS_COUNT]; // for Bounced moves
     u8 numSpreadTargets:3;
     u8 moldBreakerActive:1;
-    u8 unused4:4;
+    u8 pendingItemType:4; // One transient presentation request per battler.
     struct MessageStatus slideMessageStatus;
     u8 trainerSlideSpriteIds[MAX_BATTLERS_COUNT];
     u8 hazardsQueue[NUM_BATTLE_SIDES][HAZARDS_MAX_COUNT];
@@ -947,10 +947,15 @@ static inline bool32 IsBattleMoveStatus(enum Move move)
 #define IS_BATTLER_ANY_BASE_TYPE(battler, ...) _IS_BATTLER_ANY_TYPE(battler, TRUE, __VA_ARGS__)
 #define IS_BATTLER_OF_BASE_TYPE IS_BATTLER_ANY_BASE_TYPE
 
+static inline bool32 IsItemTypeAbility(enum Ability ability)
+{
+    return ability == ABILITY_MULTITYPE || ability == ABILITY_RKS_SYSTEM;
+}
+
 #define SET_BATTLER_TYPE(battler, type)              \
 {                                                    \
     gBattleStruct->forecast[battler].applied = FALSE; \
-    gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
+    gBattleStruct->battlerState[battler].multitypeOverridden = IsItemTypeAbility(gBattleMons[battler].ability); \
     gBattleMons[battler].types[0] = type;            \
     gBattleMons[battler].types[1] = type;            \
     ReplaceAdditionalType(battler, TYPE_MYSTERY);    \

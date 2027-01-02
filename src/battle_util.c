@@ -9391,6 +9391,53 @@ bool32 DoBattlersShareType(enum BattlerId battler1, enum BattlerId battler2)
     return FALSE;
 }
 
+bool32 TryAnnounceItemType(enum BattlerId battler)
+{
+    struct BattlePokemon *mon = &gBattleMons[battler];
+    struct PublicTypeRecord *row = &gBattleStruct->publicTypes[battler];
+    if (!IsBattlerAlive(battler) || !(row->flags & PUBLIC_TYPE_VALID) || mon->volatiles.transformed
+        || !IsItemTypeAbility(mon->ability) || GetBattlerAbility(battler) != mon->ability
+        || gBattleStruct->battlerState[battler].multitypeOverridden
+        || (GetActiveGimmick(battler) == GIMMICK_TERA && GetBattlerTeraType(battler) != TYPE_STELLAR))
+        return FALSE;
+
+    // Use the same allowlist for native forms without changing their species.
+    enum Type type = GetItemFormType(mon->ability, mon->item);
+    if (type == TYPE_NONE || mon->types[0] != type || mon->types[1] != type)
+        return FALSE;
+
+    u8 added = row->added;
+    u8 dependency = row->flags & PUBLIC_TYPE_DEPENDENCY_MASK;
+    PublishTypeReplacement(battler, type);
+    // An identified item holder is not a possible Mimicry reset.
+    row->flags &= ~PUBLIC_TYPE_LINKED_TERRAIN;
+    row->flags |= PUBLIC_TYPE_ITEM_CORE | dependency;
+    row->added = added;
+    gBattleScripting.battler = battler;
+    PREPARE_TYPE_BUFFER(gBattleTextBuff1, type);
+    BattleScriptCall(BattleScript_ItemTypeAnnounced);
+    return TRUE;
+}
+
+// Item and form changes can run inside another script. Wait until its
+// message buffers are free, then validate the current occupant again.
+bool32 TryPendingItemType(void)
+{
+    while (gBattleStruct->pendingItemType)
+    {
+        enum BattlerId battler = __builtin_ctz(gBattleStruct->pendingItemType);
+        gBattleStruct->pendingItemType &= ~(1u << battler);
+        const struct PublicTypeRecord *row = &gBattleStruct->publicTypes[battler];
+        if ((row->flags & (PUBLIC_TYPE_SPECIES_RELATIVE | PUBLIC_TYPE_ITEM_CORE)) == PUBLIC_TYPE_ITEM_CORE
+            && row->foundation[0] == gBattleMons[battler].types[0]
+            && row->foundation[1] == gBattleMons[battler].types[1])
+            continue;
+        if (TryAnnounceItemType(battler))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 // A real transfer is a new typing event. Item suppression and temporary
 // script substitutions must never replay it.
 void GiveBattlerItem(enum BattlerId battler, enum Item item)
@@ -9402,6 +9449,8 @@ void GiveBattlerItem(enum BattlerId battler, enum Item item)
     enum Type type = GetMultitypeType(mon->species, mon->ability, item);
     if (type != TYPE_NONE && !mon->volatiles.transformed && GetActiveGimmick(battler) != GIMMICK_TERA)
     {
+        if (mon->types[0] != type || mon->types[1] != type)
+            gBattleStruct->pendingItemType |= 1u << battler;
         gBattleStruct->battlerState[battler].multitypeOverridden = FALSE;
         mon->types[0] = mon->types[1] = type;
     }
@@ -9444,7 +9493,7 @@ bool32 CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battle
 bool32 AI_CanBattlerGetOrLoseItem(enum BattlerId fromBattler, enum BattlerId battler, enum Item itemId)
 {
     enum Ability ability = gAiLogicData->abilities[fromBattler];
-    if (ability == ABILITY_MULTITYPE && !IsAiBattlerAware(fromBattler)
+    if (IsItemTypeAbility(ability) && !IsAiBattlerAware(fromBattler)
         && !IsAiFlagPresent(AI_FLAG_ITEM_OMNISCIENCE)
         && GetRecordedPartyMonData(fromBattler)->holdEffect == HOLD_EFFECT_NONE)
         ability = ABILITY_NONE;
@@ -11842,17 +11891,24 @@ void RecalcBattlerStats(enum BattlerId battler, struct Pokemon *mon, bool32 isDy
     enum Type priorTypes[3];
     memcpy(priorTypes, gBattleMons[battler].types, sizeof(priorTypes));
     struct BattlePokemon *active = &gBattleMons[battler];
-    bool32 hadMultitype = active->ability == ABILITY_MULTITYPE;
-    if (!(hadMultitype && active->volatiles.transformed))
+    bool32 hadItemTypeAbility = IsItemTypeAbility(active->ability);
+    if (!(hadItemTypeAbility && active->volatiles.transformed))
         CopyMonAbilityAndTypesToBattleMon(battler, mon);
     // An independent replacement or removal survives loss/retention.
     // On gain the new ability evaluates the new form and its current item.
     if (gBattleStruct->forecast[battler].weather
-        || (hadMultitype && (!formChanged || gBattleStruct->battlerState[battler].multitypeOverridden)))
+        || (hadItemTypeAbility && (!formChanged || gBattleStruct->battlerState[battler].multitypeOverridden)))
         memcpy(active->types, priorTypes, sizeof(priorTypes));
-    else if (hadMultitype || active->ability == ABILITY_MULTITYPE)
+    else if (hadItemTypeAbility || IsItemTypeAbility(active->ability))
         active->types[2] = priorTypes[2];
-    if (active->ability != ABILITY_MULTITYPE)
+    if (formChanged && IsItemTypeAbility(active->ability) && !active->volatiles.transformed
+        && !gBattleStruct->forecast[battler].weather
+        && !(hadItemTypeAbility && gBattleStruct->battlerState[battler].multitypeOverridden)
+        && GetItemFormType(active->ability, active->item) != TYPE_NONE
+        && (priorTypes[0] != active->types[0] || priorTypes[1] != active->types[1]
+            || (hadItemTypeAbility && (gBattleStruct->publicTypes[battler].flags & PUBLIC_TYPE_ITEM_CORE))))
+        gBattleStruct->pendingItemType |= 1u << battler;
+    if (!IsItemTypeAbility(active->ability))
         gBattleStruct->battlerState[battler].multitypeOverridden = FALSE;
 
     // Losing Zero to Hero removes its transformation state.
@@ -12058,7 +12114,7 @@ void RemoveBattlerType(enum BattlerId battler, enum Type type)
     u32 i;
     if (GetActiveGimmick(battler) == GIMMICK_TERA) // don't remove type if Terastallized
         return;
-    if (gBattleMons[battler].ability == ABILITY_MULTITYPE
+    if (IsItemTypeAbility(gBattleMons[battler].ability)
         && (gBattleMons[battler].types[0] == type || gBattleMons[battler].types[1] == type))
         gBattleStruct->battlerState[battler].multitypeOverridden = TRUE;
     // A removal such as Burn Up also removes matching underlying types.

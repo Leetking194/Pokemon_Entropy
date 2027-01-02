@@ -73,6 +73,18 @@ bool32 DoSwitchInEvents(void)
         gBattleStruct->switchInBattlerCounter = 0;
         gBattleStruct->eventState.switchIn++;
         break;
+    case SWITCH_IN_EVENTS_ITEM_TYPES:
+        // Finish all introductions before hazards or a faster Imposter.
+        while (gBattleStruct->switchInBattlerCounter < gBattlersCount)
+        {
+            battler = gBattlersBySpeed[gBattleStruct->switchInBattlerCounter++];
+            if (gBattleStruct->battlerState[battler].switchIn && IsItemTypeAbility(calcValues.abilities[battler])
+                && TryAnnounceItemType(battler))
+                return TRUE;
+        }
+        gBattleStruct->switchInBattlerCounter = 0;
+        gBattleStruct->eventState.switchIn++;
+        break;
     case SWITCH_IN_EVENTS_FIRST_BLOCK:
         while (gBattleStruct->switchInBattlerCounter < gBattlersCount)
         {

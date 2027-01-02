@@ -2436,6 +2436,14 @@ static bool32 ShouldShowTypeEffectiveness(enum BattlerId target)
     if (B_SHOW_EFFECTIVENESS == SHOW_EFFECTIVENESS_ALWAYS)
         return TRUE;
 
+    // The caller requires a complete projection. Species appearance alone
+    // (including a disguise) still goes through the ordinary Dex gate.
+    const struct PublicTypeRecord *row = &gBattleStruct->publicTypes[target];
+    if (B_SHOW_EFFECTIVENESS != SHOW_EFFECTIVENESS_NEVER
+        && (!(row->flags & PUBLIC_TYPE_SPECIES_RELATIVE)
+            || (row->tera != TYPE_NONE && row->tera != TYPE_STELLAR)))
+        return TRUE;
+
     u32 dex = SpeciesToNationalPokedexNum(gBattleStruct->publicSpecies[target]);
     if (!dex || dex > NUM_DEX_FLAG_BYTES * 8)
         return FALSE;
@@ -2700,7 +2708,7 @@ static u32 CheckTypeEffectiveness(enum BattlerId b, enum BattlerId target)
         return EFFECTIVENESS_CANNOT_VIEW;
 
     struct PublicDefense defense = GetPublicDefense(target);
-    if (!defense.available || !ShouldShowTypeEffectiveness(target) || !defense.certain)
+    if (!defense.available || !defense.certain || !ShouldShowTypeEffectiveness(target))
         return EFFECTIVENESS_CANNOT_VIEW;
 
     struct PreviewAttack attack = PreviewOfferedAttack(b, move);

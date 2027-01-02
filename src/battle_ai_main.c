@@ -405,9 +405,40 @@ void SetupAIPredictionData(enum BattlerId battler, enum SwitchType switchType)
     gAiLogicData->aiPredictionInProgress = FALSE;
 }
 
+// Switch heuristics and direct scoring also read the battler outside
+// SaveBattlerData. Keep their view consistent with damage simulations.
+static u32 MaskPrivateItemTypes(u8 saved[][2])
+{
+    u32 mask = 0;
+    for (u32 i = 0; i < gBattlersCount; i++)
+    {
+        if (!IsItemTypeAbility(gBattleMons[i].ability) || !IsBattlerAlive(i))
+            continue;
+        saved[i][0] = gBattleMons[i].types[0];
+        saved[i][1] = gBattleMons[i].types[1];
+        if (AI_MaskItemTypes(i))
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
+static void RestorePrivateItemTypes(u8 saved[][2], u32 mask)
+{
+    for (u32 i = 0; mask; i++, mask >>= 1)
+    {
+        if (mask & 1)
+        {
+            gBattleMons[i].types[0] = saved[i][0];
+            gBattleMons[i].types[1] = saved[i][1];
+        }
+    }
+}
+
 void ComputeAiBattlerDecisions(enum BattlerId battler)
 {
     gAiLogicData->aiCalcInProgress = TRUE;
+    u8 savedTypes[MAX_BATTLERS_COUNT][2];
+    u32 masked = MaskPrivateItemTypes(savedTypes);
 
         AIDebugTimerStart();
 
@@ -436,6 +467,7 @@ void ComputeAiBattlerDecisions(enum BattlerId battler)
 
         AIDebugTimerEnd();
 
+    RestorePrivateItemTypes(savedTypes, masked);
     gAiLogicData->aiCalcInProgress = FALSE;
 }
 
@@ -888,6 +920,8 @@ void SetAiLogicDataForTurn(struct AiLogicData *aiData)
         return;
 
     gAiLogicData->aiCalcInProgress = TRUE;
+    u8 savedTypes[MAX_BATTLERS_COUNT][2];
+    u32 masked = MaskPrivateItemTypes(savedTypes);
     AIDebugTimerStart();
 
     // get/assume all battler data and simulate AI damage
@@ -925,6 +959,7 @@ void SetAiLogicDataForTurn(struct AiLogicData *aiData)
     gBattleStruct->dynamicMoveCategory = DAMAGE_CATEGORY_NONE;
 
     AIDebugTimerEnd();
+    RestorePrivateItemTypes(savedTypes, masked);
     gAiLogicData->aiCalcInProgress = FALSE;
 }
 

@@ -877,6 +877,7 @@ const u8 *const gBattleStringsTable[STRINGID_COUNT] =
     [STRINGID_CONSTRUCTED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} reinforced\nits defenses!"),
     [STRINGID_SCHOOLFORMED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} formed\na school!"),
     [STRINGID_SCHOOLDISPERSED] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX}’s\nschool dispersed!"),
+    [STRINGID_ITEMTYPEANNOUNCED]                    = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} is the\n{B_BUFF1} type!"),
     [STRINGID_ENTEREDCORE] = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} entered\nCore Mode!"),
     [STRINGID_BLADESTANCE]                          = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} switched to\nBlade Stance!"),
     [STRINGID_SHIELDSTANCE]                         = COMPOUND_STRING("{B_SCR_NAME_WITH_PREFIX} switched to\nShield Stance!"),

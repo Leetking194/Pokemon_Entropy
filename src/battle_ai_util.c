@@ -366,10 +366,38 @@ static bool32 ShouldFailForIllusion(enum Species illusionSpecies, enum BattlerId
     return TRUE;
 }
 
+// Item masking alone still exposes a private item type through effectiveness.
+// Use witnessed underlying slots so Transform, type edits and Tera stay distinct.
+// Callers save the pair before simulation and restore it afterwards.
+bool32 AI_MaskItemTypes(enum BattlerId battler)
+{
+    if (IsAiBattlerAware(battler))
+        return FALSE;
+
+    const struct AiPartyMon *known = GetRecordedPartyMonData(battler);
+    if ((IsAiFlagPresent(AI_FLAG_ITEM_OMNISCIENCE) || known->holdEffect != HOLD_EFFECT_NONE)
+        && (IsAiFlagPresent(AI_FLAG_ABILITY_OMNISCIENCE) || known->ability == gBattleMons[battler].ability)
+        && !gBattleMons[battler].volatiles.transformed)
+        return FALSE;
+
+    const struct PublicTypeRecord *row = &gBattleStruct->publicTypes[battler];
+    for (u32 i = 0; i < 2; i++)
+    {
+        u8 type = row->foundation[i];
+        if (!(row->flags & PUBLIC_TYPE_VALID) || type == PUBLIC_TYPE_UNKNOWN)
+            type = GetSpeciesType(gBattleMons[battler].species, i);
+        gBattleMons[battler].types[i] = type == PUBLIC_TYPE_ABSENT ? TYPE_MYSTERY : type;
+    }
+    return TRUE;
+}
+
 void SetBattlerData(enum BattlerId battlerId)
 {
     if (!BattlerHasAi(battlerId) && gAiThinkingStruct->saved[battlerId].saved)
     {
+        if (IsItemTypeAbility(gBattleMons[battlerId].ability))
+            AI_MaskItemTypes(battlerId);
+
         // Simulate Illusion
         enum Species species = gBattleMons[battlerId].species;
         enum Species illusionSpecies = GetIllusionMonSpecies(battlerId);

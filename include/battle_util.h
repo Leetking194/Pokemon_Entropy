@@ -317,6 +317,8 @@ bool32 ApplyVirtualModeStats(enum BattlerId battler, struct Pokemon *mon);
 bool32 ReleaseVirtualModeStats(enum BattlerId battler, struct Pokemon *mon);
 void ReplaceAdditionalType(enum BattlerId battler, enum Type type);
 void ResetVirtualModeState(enum BattlerId battler);
+bool32 TryAnnounceItemType(enum BattlerId battler);
+bool32 TryPendingItemType(void);
 bool32 TryReconcileHpModes(void);
 
 void ApplyZeroToHeroStats(enum BattlerId battler);

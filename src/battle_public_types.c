@@ -120,6 +120,7 @@ void PublishBattlerIntroduction(enum BattlerId battler, enum Species species)
 
 void RetireBattlerPresentation(enum BattlerId battler)
 {
+    gBattleStruct->pendingItemType &= ~(1u << battler);
     gBattleStruct->publicSpecies[battler] = SPECIES_NONE;
     gBattleStruct->publicTypes[battler] = (struct PublicTypeRecord){0};
 }
@@ -128,6 +129,8 @@ void ExchangeBattlerPresentations(enum BattlerId first, enum BattlerId second)
 {
     enum Species species;
     struct PublicTypeRecord types;
+    if (((gBattleStruct->pendingItemType >> first) ^ (gBattleStruct->pendingItemType >> second)) & 1)
+        gBattleStruct->pendingItemType ^= (1u << first) | (1u << second);
     SWAP(gBattleStruct->publicSpecies[first], gBattleStruct->publicSpecies[second], species);
     SWAP(gBattleStruct->publicTypes[first], gBattleStruct->publicTypes[second], types);
 }
@@ -260,6 +263,13 @@ void PublishNativeForm(enum BattlerId battler, enum Species species)
         .tera = row->tera,
     };
 
+    bool32 announced = (row->flags & (PUBLIC_TYPE_SPECIES_RELATIVE | PUBLIC_TYPE_ITEM_CORE)) == PUBLIC_TYPE_ITEM_CORE;
+    bool32 refreshing = gBattleStruct->pendingItemType & (1u << battler);
+    // A retained announcement has its own public foundation. Do not replace
+    // it with the generic form projection during the animation.
+    if (announced && refreshing)
+        return;
+
     // Gimmick forms do not establish the previous ability. A retained
     // override and the ordinary reset may disagree on individual slots.
     bool32 independent = form->isMegaEvolution || form->isPrimalReversion || form->isUltraBurst
@@ -283,6 +293,12 @@ void PublishNativeForm(enum BattlerId battler, enum Species species)
     {
         next.added = PUBLIC_TYPE_UNKNOWN;
         next.flags |= PUBLIC_TYPE_UNRESOLVED;
+    }
+    if (announced || refreshing)
+    {
+        next.added = row->added;
+        next.flags &= ~PUBLIC_TYPE_DEPENDENCY_MASK;
+        next.flags |= row->flags & PUBLIC_TYPE_DEPENDENCY_MASK;
     }
     *row = next;
 }

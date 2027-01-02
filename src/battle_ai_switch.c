@@ -1793,7 +1793,7 @@ static u32 GetSwitchinHazardsDamage(enum BattlerId battler)
 // Only use this on a simulated switch-in, never on the live battler.
 static u32 GetCandidateHazardsDamage(enum BattlerId battler, enum PartySlot slot)
 {
-    if (gAiLogicData->abilities[battler] == ABILITY_MULTITYPE)
+    if (IsItemTypeAbility(gAiLogicData->abilities[battler]))
     {
         // Read the candidate's Tera state, not the outgoing party slot.
         enum PartySlot active = gBattlerPartyIndexes[battler];
@@ -2245,7 +2245,7 @@ static uq4_12_t GetPartySlotTypeMatchup(enum BattlerId opposingBattler, enum Bat
         u32 second = MatchupAgainstMode(gBattleMons[opposingBattler].types[1], types);
         return min((first ? first : UQ_4_12(0.1)) + (second ? second : UQ_4_12(0.1)), 0xFFFFu);
     }
-    if (gAiLogicData->abilities[battler] == ABILITY_MULTITYPE)
+    if (IsItemTypeAbility(gAiLogicData->abilities[battler]))
     {
         enum PartySlot active = gBattlerPartyIndexes[battler];
         enum Type types[3];

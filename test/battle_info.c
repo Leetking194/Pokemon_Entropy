@@ -8068,3 +8068,50 @@ SINGLE_BATTLE_TEST("QA2 R07 Neutralizing Gas respects copied mode protection wit
         EXPECT_EQ(SampleBattleInfoEffect(0, INFO_COPIED_RAGE), ability == ABILITY_RAGE_MODE);
     }
 }
+
+SINGLE_BATTLE_TEST("Battle Info R06 explicit defensive typing bypasses the seen gate without writing the Dex")
+{
+    enum Ability ability = ABILITY_SYNCHRONIZE;
+    enum Item item = ITEM_NONE;
+    enum Move move = MOVE_CELEBRATE;
+    bool32 tera = FALSE;
+    PARAMETRIZE { ability = ABILITY_RKS_SYSTEM; item = ITEM_FIRE_MEMORY; }
+    PARAMETRIZE { ability = ABILITY_MULTITYPE; item = ITEM_FLAME_PLATE; }
+    PARAMETRIZE { move = MOVE_SOAK; }
+    PARAMETRIZE { move = MOVE_MAGIC_POWDER; }
+    PARAMETRIZE { tera = TRUE; }
+    PARAMETRIZE {}
+    GIVEN {
+        PLAYER(SPECIES_ALAKAZAM);
+        OPPONENT(SPECIES_GARCHOMP) { Ability(ability); Item(item); TeraType(TYPE_FIRE); }
+    } WHEN {
+        if (tera)
+            TURN { MOVE(opponent, MOVE_CELEBRATE, gimmick: GIMMICK_TERA); }
+        else
+            TURN { MOVE(player, move); }
+    } THEN {
+        bool32 plain = !tera && item == ITEM_NONE && move == MOVE_CELEBRATE;
+        PreviewInput(move == MOVE_SOAK ? MOVE_THUNDER_SHOCK : move == MOVE_MAGIC_POWDER ? MOVE_BITE : MOVE_WATER_GUN);
+        PreviewSeen(SPECIES_GARCHOMP, FALSE);
+        u8 *dex = Alloc(2 * NUM_DEX_FLAG_BYTES);
+        memcpy(dex, gSaveBlock1Ptr->dexSeen, NUM_DEX_FLAG_BYTES);
+        memcpy(dex + NUM_DEX_FLAG_BYTES, gSaveBlock1Ptr->dexCaught, NUM_DEX_FLAG_BYTES);
+        ExpectPreview(1, plain ? PREVIEW_CLEAR : PREVIEW_SUPER);
+        EXPECT_EQ(memcmp(dex, gSaveBlock1Ptr->dexSeen, NUM_DEX_FLAG_BYTES), 0);
+        EXPECT_EQ(memcmp(dex + NUM_DEX_FLAG_BYTES, gSaveBlock1Ptr->dexCaught, NUM_DEX_FLAG_BYTES), 0);
+        Free(dex);
+        PreviewSeen(SPECIES_GARCHOMP, TRUE);
+        ExpectPreview(1, plain ? PREVIEW_NEUTRAL : PREVIEW_SUPER);
+        if (!tera)
+        {
+            gBattleStruct->publicTypes[1].added = PUBLIC_TYPE_UNKNOWN;
+            ExpectPreview(1, PREVIEW_CLEAR);
+        }
+        if (item != ITEM_NONE)
+        {
+            EXPECT_EQ(gBattleHistory->heldItems[1], ITEM_NONE);
+            EXPECT_EQ(gBattleHistory->abilities[1], ability);
+            EXPECT_EQ(GetPublicDefense(1).core[0], TYPE_FIRE);
+        }
+    }
+}

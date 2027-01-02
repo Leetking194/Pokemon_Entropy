@@ -3209,8 +3209,11 @@ u32 GetSpeciesWeight(enum Species species)
 
 // The native table is the allowlist. Signature crystals can have the same
 // secondary ID as a generic crystal without enabling the corresponding form.
-static enum Type GetItemFormType(enum Species native, enum Ability ability, enum Item item)
+enum Type GetItemFormType(enum Ability ability, enum Item item)
 {
+    if (!IsItemTypeAbility(ability) || item == ITEM_NONE)
+        return TYPE_NONE;
+    enum Species native = ability == ABILITY_MULTITYPE ? SPECIES_ARCEUS : SPECIES_SILVALLY;
     const struct FormChange *forms = GetSpeciesFormChanges(native);
     for (u32 i = 0; forms != NULL && forms[i].method != FORM_CHANGE_TERMINATOR; i++)
     {
@@ -3222,9 +3225,14 @@ static enum Type GetItemFormType(enum Species native, enum Ability ability, enum
 
 enum Type GetMultitypeType(enum Species species, enum Ability ability, enum Item item)
 {
-    if (ability != ABILITY_MULTITYPE || item == ITEM_NONE || GetBaseSpecies(species) == SPECIES_ARCEUS)
+    // The native tables use ITEM_NONE for their Normal fallback. Virtual
+    // holders instead keep their species types when no item matches.
+    if (item == ITEM_NONE || !IsItemTypeAbility(ability))
         return TYPE_NONE;
-    return GetItemFormType(SPECIES_ARCEUS, ability, item);
+    enum Species native = ability == ABILITY_MULTITYPE ? SPECIES_ARCEUS : SPECIES_SILVALLY;
+    if (GetBaseSpecies(species) == native)
+        return TYPE_NONE;
+    return GetItemFormType(ability, item);
 }
 
 void SetInitialMonTypes(struct BattlePokemon *mon)
@@ -5937,6 +5945,14 @@ u8 GetFormIdFromFormSpeciesId(enum Species formSpeciesId)
     return targetFormId;
 }
 
+bool32 CanRestoreNormalItemForm(enum Species base, enum Ability current, enum Ability normalSlot)
+{
+    if (current == ABILITY_NONE || current != normalSlot)
+        return FALSE;
+    return (base == SPECIES_ARCEUS && current != ABILITY_MULTITYPE)
+        || (base == SPECIES_SILVALLY && current != ABILITY_RKS_SYSTEM);
+}
+
 // Returns the current species if no form change is possible
 enum Species GetFormChangeTargetSpeciesBoxMon(struct BoxPokemon *boxMon, enum FormChanges method)
 {
@@ -5961,10 +5977,13 @@ enum Species GetFormChangeTargetSpeciesBoxMon(struct BoxPokemon *boxMon, enum Fo
     // Only normalize permanent party/box data when the same slot keeps
     // the same ability. Never infer permanent loss from battle suppression.
     if ((method == FORM_CHANGE_ITEM_HOLD || method == FORM_CHANGE_BEGIN_BATTLE)
-        && species != SPECIES_ARCEUS && GetBaseSpecies(species) == SPECIES_ARCEUS
-        && ctx.ability != ABILITY_MULTITYPE && ctx.ability != ABILITY_NONE
-        && slot < NUM_ABILITY_SLOTS && GetSpeciesAbility(SPECIES_ARCEUS, slot) == ctx.ability)
-        return SPECIES_ARCEUS;
+        && ctx.ability != ABILITY_NONE && slot < NUM_ABILITY_SLOTS)
+    {
+        enum Species base = GetBaseSpecies(species);
+        if (species != base
+            && CanRestoreNormalItemForm(base, ctx.ability, GetSpeciesAbility(base, slot)))
+            return base;
+    }
 
     return GetFormChangeTargetSpecies_Internal(ctx);
 }

@@ -59,7 +59,7 @@
     do \
     { \
         gBattleStruct->forecast[battler].applied = FALSE; \
-        gBattleStruct->battlerState[battler].multitypeOverridden = gBattleMons[battler].ability == ABILITY_MULTITYPE; \
+        gBattleStruct->battlerState[battler].multitypeOverridden = IsItemTypeAbility(gBattleMons[battler].ability); \
         gBattleMons[battler].types[0] = type1; \
         gBattleMons[battler].types[1] = DEFAULT(type1, __VA_ARGS__); \
         ReplaceAdditionalType(battler, DEFAULT_2(TYPE_NONE, __VA_ARGS__)); \
@@ -3636,7 +3636,7 @@ static void HandleSetEffectReflectType(struct BattleCalcValues *cv, struct SetEf
     enum Type targetTypes[3];
     GetBattlerTypes(se->effectBattler, FALSE, targetTypes);
 
-    bool32 speciesTypeImmutable = cv->abilities[se->effectBattler] == ABILITY_MULTITYPE
+    bool32 speciesTypeImmutable = IsItemTypeAbility(cv->abilities[se->effectBattler])
                                || targetBaseSpecies == SPECIES_ARCEUS
                                || targetBaseSpecies == SPECIES_SILVALLY;
 

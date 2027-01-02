@@ -2524,6 +2524,9 @@ static void Cmd_end(void)
     assertf(gSelectionBattleScripts[gBattlerAttacker] == NULL, "incorrect use of end in selection script, did you mean endselectionscript?");
     assertf(gBattleMainFunc != RunBattleScriptCommands, "incorrect use of end in battle script, did you mean end3?");
 
+    if (gBattleStruct->pendingItemType && TryPendingItemType())
+        return;
+
     // Also cover item actions and scripts that bypass the normal move end.
     if (TryReconcileHpModes())
         return;
@@ -2536,6 +2539,9 @@ static void Cmd_end3(void)
     CMD_ARGS();
 
     assertf(gSelectionBattleScripts[gBattlerAttacker] == NULL, "incorrect use of end3 in selection script, did you mean endselectionscript?");
+
+    if (gBattleStruct->pendingItemType && TryPendingItemType())
+        return;
 
     BattleScriptPop();
     if (gBattleResources->battleCallbackStack->size != 0)
@@ -2684,6 +2690,9 @@ static void Cmd_moveend(void)
     CMD_ARGS(u8 endMode, u8 endState);
     assertf(gBattlerAttacker < MAX_BATTLERS_COUNT, "invalid gBattlerAttacker: %d\nmove: %S", gBattlerAttacker, GetMoveName(gCurrentMove));
     assertf(gBattlerTarget < MAX_BATTLERS_COUNT, "invalid gBattlerTarget: %d\nmove: %S", gBattlerTarget, GetMoveName(gCurrentMove));
+
+    if (gBattleStruct->pendingItemType && TryPendingItemType())
+        return;
 
     enum MoveEndResult result = DoMoveEnd(cmd->endMode, cmd->endState);
 
@@ -8372,6 +8381,13 @@ void BS_SetLastUsedAbility(void)
     NATIVE_ARGS();
     gLastUsedAbility = gBattleMons[gBattlerTarget].ability;
     gBattlescriptCurrInstr = cmd->nextInstr;
+}
+
+void BS_FlushItemType(void)
+{
+    NATIVE_ARGS();
+    if (!TryPendingItemType())
+        gBattlescriptCurrInstr = cmd->nextInstr;
 }
 
 // Settle form abilities and scaled HP before the pending move begins.

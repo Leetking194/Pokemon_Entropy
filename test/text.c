@@ -811,6 +811,7 @@ TEST("Battle strings fit on the battle message window")
     // Buffer Type name to B_BUFF1
     case STRINGID_PKMNCHANGEDTYPE:
     case STRINGID_PKMNCHANGEDTYPEWITH:
+    case STRINGID_ITEMTYPEANNOUNCED:
     case STRINGID_TARGETCHANGEDTYPE:
     case STRINGID_PROTEANTYPECHANGE:
     case STRINGID_THIRDTYPEADDED:
@@ -900,6 +901,8 @@ TEST("Battle strings fit on the battle message window")
     for (j = 1;; j++)
     {
         strWidth = GetStringLineWidth(fontId, battleString, 0, j, BATTLE_STRING_BUFFER_SIZE);
+        if (battleStringId == STRINGID_ITEMTYPEANNOUNCED && strWidth)
+            DebugPrintf("Item type line %d width %d limit %d", j, strWidth - 1, BATTLE_MSG_MAX_WIDTH);
         if (strWidth == 0)
             break;
         EXPECT_LE(strWidth - 1, BATTLE_MSG_MAX_WIDTH); // -1 because there's a pixel-wide space that doesn't visually look like it's out of frame when using FONT_NORMAL.
